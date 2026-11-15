@@ -64,6 +64,7 @@ function buildOutputItems(options: BuildOutputOptions): OutputItem[] {
       type: "reasoning",
       id: reasoningItemId || generateItemId(),
       status: "completed",
+      summary: [],
       content: [{ type: "reasoning_text", text: reasoning }],
     } satisfies ReasoningOutputItem);
   }
@@ -120,6 +121,7 @@ function createCompletedResponse(
   request: OpenAIResponseRequest,
   output: OutputItem[],
   completionTokens?: number,
+  reasoningEffort?: "none" | "high",
 ): OpenAIResponse {
   const bytes = request.input
     ? Buffer.byteLength(JSON.stringify(request.input), "utf8")
@@ -144,7 +146,7 @@ function createCompletedResponse(
     parallel_tool_calls: false,
     previous_response_id: request.previous_response_id ?? null,
     reasoning: {
-      effort: request.reasoning?.effort ?? null,
+      effort: reasoningEffort ?? request.reasoning?.effort ?? null,
       summary: null,
     },
     store: request.store ?? false,
@@ -197,12 +199,26 @@ export async function handleRequest(
   } = resolveRequestTier(request.model, request.reasoning?.effort);
   const ctx = buildRequestContext(deps, conversationId, request.tools);
 
+  // Report the effective effort (Lumo only has none/high) and, when thinking
+  // is surfaced, put the reasoning item at output_index 0 before the message.
+  const reasoningEffort: "none" | "high" = enableReasoning ? "high" : "none";
+  let reasoningItemId: string | undefined;
+  if (enableReasoning && surfaceThinking) {
+    reasoningItemId = generateItemId();
+  }
+  let reasoningOutputIndex = reasoningItemId ? 0 : 1;
+  const messageOutputIndex = reasoningItemId ? 1 : 0;
+
   // Streaming setup
   const emitter = streaming ? new ResponseEventEmitter(res) : null;
   if (emitter) {
     setSSEHeaders(res);
     emitter.emitResponseCreated(id, createdAt, model);
     emitter.emitResponseInProgress(id, createdAt, model);
+    if (reasoningItemId) {
+      emitter.emitReasoningItemAdded(reasoningItemId, reasoningOutputIndex);
+      emitter.emitReasoningPartAdded(reasoningItemId, reasoningOutputIndex, 0);
+    }
     emitter.emitOutputItemAdded(
       {
         id: itemId,
@@ -211,9 +227,9 @@ export async function handleRequest(
         status: "in_progress",
         content: [],
       },
-      0,
+      messageOutputIndex,
     );
-    emitter.emitContentPartAdded(itemId, 0, 0);
+    emitter.emitContentPartAdded(itemId, messageOutputIndex, 0);
   }
 
   logger.debug(
@@ -223,8 +239,6 @@ export async function handleRequest(
 
   let accumulatedText = "";
   let reasoningText = "";
-  let reasoningItemId: string | undefined;
-  let reasoningOutputIndex = 1;
   let toolCallsForPersist: ToolCallForPersistence[] | undefined;
   let completionTokens: number | undefined;
 
@@ -232,16 +246,21 @@ export async function handleRequest(
   const commandResult = await tryExecuteCommand(turns, ctx.commandContext);
   if (commandResult) {
     accumulatedText = commandResult.response;
-    emitter?.emitOutputTextDelta(itemId, 0, 0, accumulatedText);
+    emitter?.emitOutputTextDelta(itemId, messageOutputIndex, 0, accumulatedText);
   } else {
     // Normal flow: call Lumo
-    let nextOutputIndex = 1;
+    let nextOutputIndex = reasoningItemId ? 2 : 1;
     const processor = createStreamingToolProcessor(
       ctx.hasCustomTools,
       {
         emitTextDelta(text) {
           accumulatedText += text;
-          emitter?.emitOutputTextDelta(itemId, 0, 0, text);
+          emitter?.emitOutputTextDelta(
+            itemId,
+            messageOutputIndex,
+            0,
+            text,
+          );
         },
         emitToolCall(callId, tc) {
           emitter?.emitFunctionCallEvents(
@@ -342,6 +361,7 @@ export async function handleRequest(
       request,
       output,
       completionTokens,
+      reasoningEffort,
     );
 
     if (emitter) {
@@ -363,13 +383,19 @@ export async function handleRequest(
             id: reasoningItemId,
             type: "reasoning",
             status: "completed",
+            summary: [],
             content: [{ type: "reasoning_text", text: reasoningText }],
           },
           reasoningOutputIndex,
         );
       }
-      emitter.emitOutputTextDone(itemId, 0, 0, accumulatedText);
-      emitter.emitContentPartDone(itemId, 0, 0, accumulatedText);
+      emitter.emitOutputTextDone(itemId, messageOutputIndex, 0, accumulatedText);
+      emitter.emitContentPartDone(
+        itemId,
+        messageOutputIndex,
+        0,
+        accumulatedText,
+      );
       emitter.emitOutputItemDone(
         {
           id: itemId,
@@ -380,7 +406,7 @@ export async function handleRequest(
             { type: "output_text", text: accumulatedText, annotations: [] },
           ],
         },
-        0,
+        messageOutputIndex,
       );
       emitter.emitResponseCompleted(response);
       res.end();

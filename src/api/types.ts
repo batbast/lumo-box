@@ -201,16 +201,6 @@ export interface MessageOutputItem {
   }>;
 }
 
-export interface ReasoningOutputItem {
-  type: 'reasoning';
-  id: string;
-  status: 'completed' | 'in_progress';
-  content: Array<{
-    type: 'reasoning_text';
-    text: string;
-  }>;
-}
-
 export interface FunctionCallOutputItem {
   type: 'function_call';
   id: string;
