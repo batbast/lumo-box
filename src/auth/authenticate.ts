@@ -20,11 +20,19 @@ import { printStatus, printSummary, runStatus } from './status.js';
 import { updateAuthConfig } from './update-config.js';
 import { print } from '../app/terminal.js';
 import { openInSystemBrowser } from '../app/open-url.js';
-import { getServerConfig } from '../app/config.js';
+import { loadConfigYaml } from '../app/config-file.js';
 import { PORTS } from '../app/const.js';
 
 function localAuthUrl(): string {
-  return `http://127.0.0.1:${getServerConfig().port || PORTS.BOX}/auth`;
+  // `tamer auth` loads config in cli mode, where the server section is not
+  // merged, so getServerConfig() throws ("Server configuration required").
+  // Read the listen port the same way the loader does: env override, then YAML.
+  const envPort = Number(process.env.BOX_PORT);
+  const yamlPort = (loadConfigYaml() as { server?: { port?: number } }).server?.port;
+  const port = Number.isInteger(envPort) && envPort > 0
+    ? envPort
+    : (yamlPort || PORTS.BOX);
+  return `http://127.0.0.1:${port}/auth`;
 }
 
 function offerLocalAuthPage(): void {

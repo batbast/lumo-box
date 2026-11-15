@@ -22,6 +22,9 @@ build-info.json
 # Local debug home (BOX_HOME=.local)
 .local/
 
+# Scratch scripts/data for this session (LUMO_HOME lives in ~/tmp, outside the repo)
+ai-agent-session-scripts/
+
 # AI workspace (private)
 dev
 AGENTS.md
