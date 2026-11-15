@@ -43,6 +43,39 @@ import {
 
 type DetectorState = "normal" | "in_code_fence" | "in_raw_json";
 
+/** Tool name for comparison: case/whitespace/separator-insensitive. */
+function normalizeToolName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_")
+    .replace(/[^a-z0-9_]/g, "");
+}
+
+/** Levenshtein distance (O(n*m) time, O(m) space). */
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const curr = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr.push(Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost));
+    }
+    prev = curr;
+  }
+  return prev[b.length];
+}
+
+/** Tolerated edit distance, scaled to name length. Short names are never fuzzy-matched. */
+function maxNameDistance(length: number): number {
+  if (length <= 4) return 0;
+  if (length <= 8) return 1;
+  return 2;
+}
+
 export interface ProcessResult {
   /** Normal text to emit as content delta */
   textToEmit: string;
@@ -72,6 +105,8 @@ export class StreamingToolDetector {
   private pendingText = "";
   private jsonTracker = new JsonBraceTracker();
   private readonly knownToolNames: Set<string> | null;
+  /** Declared names keyed by their normalized form, for fuzzy resolution. */
+  private readonly byNormalizedName = new Map<string, string>();
   /** Set when Lumo echoed `[Tool Call: name]` and the next JSON is arguments-only. */
   private headerToolName: string | null = null;
   /** History-format call held until we know whether a named JSON call follows. */
@@ -105,6 +140,10 @@ export class StreamingToolDetector {
       ? [...options.knownToolNames].filter(Boolean)
       : [];
     this.knownToolNames = names.length > 0 ? new Set(names) : null;
+    for (const name of names) {
+      const key = normalizeToolName(name);
+      if (key && !this.byNormalizedName.has(key)) this.byNormalizedName.set(key, name);
+    }
     this.toolSignatures = options.toolSignatures ?? [];
   }
 
@@ -649,6 +688,31 @@ export class StreamingToolDetector {
     const lower = toolName.toLowerCase();
     for (const known of this.knownToolNames) {
       if (known.toLowerCase() === lower) return known;
+    }
+    // Lumo's models mangle names (case, spaces vs underscores, a typo). The
+    // call then reaches the client with a name it never declared and gets
+    // dropped there, so resolve near-misses back to the declared name.
+    const normalized = normalizeToolName(toolName);
+    if (normalized) {
+      const exact = this.byNormalizedName.get(normalized);
+      if (exact) return exact;
+      const limit = maxNameDistance(normalized.length);
+      if (limit > 0) {
+        let best: { name: string; distance: number } | undefined;
+        for (const [candidate, name] of this.byNormalizedName) {
+          const distance = editDistance(normalized, candidate);
+          if (distance <= limit && (!best || distance < best.distance)) {
+            best = { name, distance };
+          }
+        }
+        if (best) {
+          logger.info(
+            { tool: toolName, resolved: best.name, distance: best.distance },
+            "[tools] tool name resolved to a declared tool",
+          );
+          return best.name;
+        }
+      }
     }
     return null;
   }
