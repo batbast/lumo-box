@@ -15,12 +15,39 @@ COPY tsconfig.json ./
 # ============================================================================
 # Go builder stage - compile static Go binary
 # ============================================================================
-FROM golang:1.24-alpine AS go-builder
+FROM golang:1.25-alpine AS go-builder
 
 WORKDIR /build
+# proxy.golang.org flakes in GHA with HTTP/2 INTERNAL_ERROR on zip downloads.
+ENV GOPROXY=https://proxy.golang.org,direct
+ENV GODEBUG=http2client=0
+
+COPY src/auth/login/go/go.mod src/auth/login/go/go.sum ./
+RUN set -eu; \
+    i=1; \
+    while [ "$i" -le 5 ]; do \
+      echo "go mod download (attempt $i)"; \
+      if go mod download; then exit 0; fi; \
+      echo "go mod download failed (attempt $i), retry in 10s"; \
+      i=$((i + 1)); \
+      sleep 10; \
+    done; \
+    echo "go mod download failed after 5 attempts"; \
+    exit 1
+
 COPY src/auth/login/go ./
 # CGO_ENABLED=0 produces a static binary - runs on Alpine, Debian, or native
-RUN CGO_ENABLED=0 go build -o proton-auth
+RUN set -eu; \
+    i=1; \
+    while [ "$i" -le 5 ]; do \
+      echo "go build (attempt $i)"; \
+      if CGO_ENABLED=0 go build -o proton-auth; then exit 0; fi; \
+      echo "go build failed (attempt $i), retry in 10s"; \
+      i=$((i + 1)); \
+      sleep 10; \
+    done; \
+    echo "go build failed after 5 attempts"; \
+    exit 1
 
 # ============================================================================
 # Builder stage - compile TypeScript
@@ -36,6 +63,7 @@ RUN npm ci
 # Copy source code
 COPY src ./src
 COPY packages ./packages
+COPY scripts ./scripts
 
 # Build TypeScript, then prune dev dependencies
 RUN npm run build && npm prune --production
@@ -69,12 +97,16 @@ ENTRYPOINT ["sh", "-c", "\
   case \"$1\" in \
     auth)   shift; exec tamer auth \"$@\" ;; \
     server) shift; exec tamer server \"$@\" ;; \
+    update) shift; exec tamer update \"$@\" ;; \
     cli)    shift; exec tamer \"$@\" ;; \
     '')     exec tamer server ;; \
     *)      exec \"$@\" ;; \
   esac", "--"]
 
-# Expose API port
+# Expose API port. Inside the container, listen on every interface so the
+# published port works (the config default is 127.0.0.1). The web UI still
+# asks for the API key from anything that is not the container itself.
+ENV LUMO_TAMER_HOST=0.0.0.0
 EXPOSE 3003
 
 CMD ["server"]

@@ -8,17 +8,34 @@
  *        Interactive mode: no argv
  */
 
-import { executeCommand, isCommand, type CommandContext } from '../app/commands.js';
-import { getCliInstructionsConfig, getCommandsConfig, getLocalActionsConfig } from '../app/config.js';
-import logger from '../app/logger.js';
-import { BUSY_INDICATOR, clearBusyIndicator, print } from '../app/terminal.js';
-import type { Application } from '../app/index.js';
-import { randomUUID } from 'crypto';
-import * as readline from 'readline';
-import type { AssistantMessageData } from '../lumo-client/index.js';
-import { blockHandlers, executeBlocks, formatResultsMessage } from './local-actions/block-handlers.js';
-import { CodeBlockDetector, type CodeBlock } from './local-actions/code-block-detector.js';
-import { buildCliInstructions } from './message-converter.js';
+import {
+  executeCommand,
+  isCommand,
+  type CommandContext,
+} from "../app/commands.js";
+import {
+  getCliInstructionsConfig,
+  getCommandsConfig,
+  getLocalActionsConfig,
+} from "../app/config.js";
+import logger from "../app/logger.js";
+import { contentForLog } from "../app/log-content.js";
+import { BUSY_INDICATOR, clearBusyIndicator, print } from "../app/terminal.js";
+import type { Application } from "../app/index.js";
+import { randomUUID } from "crypto";
+import * as readline from "readline";
+import type { AssistantMessageData } from "../lumo-client/index.js";
+import {
+  blockHandlers,
+  executeBlocks,
+  formatResultsMessage,
+} from "./local-actions/block-handlers.js";
+import {
+  CodeBlockDetector,
+  type CodeBlock,
+} from "./local-actions/code-block-detector.js";
+import { buildCliInstructions } from "./instructions.js";
+import { createLinePrompt } from "./prompt.js";
 
 interface LumoResponse {
   /** Assistant message data ready for persistence */
@@ -39,8 +56,8 @@ export class CLIClient {
   async run(): Promise<void> {
     // Check if query provided as argument
     const query = process.argv[2];
-    if (query && !query.startsWith('-')) {
-      await this.singleQuery(process.argv.slice(2).join(' '));
+    if (query && !query.startsWith("-")) {
+      await this.singleQuery(process.argv.slice(2).join(" "));
     } else {
       await this.interactiveMode();
     }
@@ -50,17 +67,19 @@ export class CLIClient {
    * Send current conversation to Lumo and get response with detected code blocks.
    * Handles streaming, detection, and display.
    */
-  private async sendToLumo(options: { requestTitle?: boolean } = {}): Promise<LumoResponse> {
+  private async sendToLumo(
+    options: { requestTitle?: boolean } = {},
+  ): Promise<LumoResponse> {
     const localActionsConfig = getLocalActionsConfig();
     const detector = localActionsConfig.enabled
       ? new CodeBlockDetector((lang) =>
-        blockHandlers.some(h => h.matches({ language: lang, content: '' }))
-      )
+          blockHandlers.some((h) => h.matches({ language: lang, content: "" })),
+        )
       : null;
     const blocks: CodeBlock[] = [];
     let chunkCount = 0;
 
-    print('Lumo: ' + BUSY_INDICATOR, false);
+    print("Lumo: " + BUSY_INDICATOR, false);
 
     const turns = this.store.toTurns(this.conversationId);
     const instructions = buildCliInstructions();
@@ -78,7 +97,12 @@ export class CLIClient {
         }
         chunkCount++;
       },
-      { enableEncryption: true, requestTitle: options.requestTitle, instructions, injectInstructionsInto: injectInto }
+      {
+        enableEncryption: true,
+        requestTitle: options.requestTitle,
+        instructions,
+        injectInstructionsInto: injectInto,
+      },
     );
 
     // Finalize detection
@@ -90,7 +114,7 @@ export class CLIClient {
     } else {
       if (chunkCount === 0) clearBusyIndicator();
     }
-    print('\n');
+    print("\n");
 
     // Handle title (already processed by LumoClient)
     if (result.title) {
@@ -105,8 +129,8 @@ export class CLIClient {
   }
 
   private async singleQuery(query: string): Promise<void> {
-    logger.info({ query }, 'Sending query');
-    print('');
+    logger.info({ query: contentForLog(query) }, "Sending query");
+    print("");
 
     const startTime = Date.now();
     let chunkCount = 0;
@@ -120,17 +144,24 @@ export class CLIClient {
           print(chunk, false);
           chunkCount++;
         },
-        { enableEncryption: true }
+        { enableEncryption: true },
       );
 
       if (chunkCount === 0) clearBusyIndicator();
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
-      print('\n');
-      logger.info({ responseLength: result.message.content.length, chunkCount, elapsedSeconds: elapsed }, 'Done');
+      print("\n");
+      logger.info(
+        {
+          responseLength: result.message.content.length,
+          chunkCount,
+          elapsedSeconds: elapsed,
+        },
+        "Done",
+      );
     } catch (error) {
       clearBusyIndicator();
-      print('');
-      logger.error({ error }, 'Request failed');
+      print("");
+      logger.error({ error }, "Request failed");
       this.handleError(error);
       process.exit(1);
     }
@@ -143,22 +174,14 @@ export class CLIClient {
       input: process.stdin,
       output: process.stdout,
     });
-
-    const prompt = (): Promise<string | null> => {
-      return new Promise((resolve) => {
-        rl.question('You: ', (answer) => {
-          resolve(answer);
-        });
-        rl.once('close', () => resolve(null));
-      });
-    };
+    const prompt = createLinePrompt(rl);
 
     // Welcome message
-    print('');
-    print('Welcome to lumo-tamer cli');
+    print("");
+    print("Welcome to lumo-tamer cli");
     if (commandsConfig.enabled)
-      print('Type /help for commands, /quit to exit.');
-    print('');
+      print("Type /help for commands, /quit to exit.");
+    print("");
     let goOn = true;
 
     while (goOn) {
@@ -169,27 +192,27 @@ export class CLIClient {
 
     // Sync on exit if available and commands enabled
     if (this.app.isSyncInitialized() && getCommandsConfig().enabled) {
-      print('Syncing conversations...');
+      print("Syncing conversations...");
       const commandContext: CommandContext = { syncInitialized: true };
       try {
-        const result = await executeCommand('/save', commandContext);
+        const result = await executeCommand("/save", commandContext);
         print(result);
       } catch {
         // Ignore errors on exit sync
       }
     }
 
-    print('Goodbye!');
+    print("Goodbye!");
   }
 
   private async handleUserInput(
     prompt: () => Promise<string | null>,
     rl: readline.Interface,
-    commandsEnabled: boolean
+    commandsEnabled: boolean,
   ) {
     const input = await prompt();
 
-    if (input === null || input === '/quit') {
+    if (input === null || input === "/quit") {
       return false;
     }
 
@@ -202,10 +225,10 @@ export class CLIClient {
           authManager: this.app.getAuthManager(),
         };
         const result = await executeCommand(input, commandContext);
-        print(result + '\n');
+        print(result + "\n");
         return true;
       } else {
-        logger.debug({ input }, 'Command ignored (commands.enabled=false)');
+        logger.debug({ input }, "Command ignored (commands.enabled=false)");
         // Fall through to treat as regular message
       }
     }
@@ -220,29 +243,36 @@ export class CLIClient {
 
       // Request title for new conversations (first message)
       const existingConv = this.store.get(this.conversationId);
-      const requestTitle = existingConv?.title === 'New Conversation';
+      const requestTitle =
+        this.app.isSyncInitialized() &&
+        existingConv?.title === "New Conversation";
 
       let lumoResponse = await this.sendToLumo({ requestTitle });
-      this.store.appendAssistantResponse(this.conversationId, lumoResponse.message);
+      this.store.appendAssistantResponse(
+        this.conversationId,
+        lumoResponse.message,
+      );
 
       // Execute blocks until none remain (or user skips all)
       while (lumoResponse.blocks.length > 0) {
         const results = await executeBlocks(rl, lumoResponse.blocks);
         if (results.length === 0) break; // user skipped all
 
-
         // Send batch results back to Lumo
-        print('─── Sending results to Lumo ───\n');
+        print("─── Sending results to Lumo ───\n");
         const batchMessage = formatResultsMessage(results);
         this.store.appendUserMessage(this.conversationId, batchMessage);
 
         lumoResponse = await this.sendToLumo();
-        this.store.appendAssistantResponse(this.conversationId, lumoResponse.message);
+        this.store.appendAssistantResponse(
+          this.conversationId,
+          lumoResponse.message,
+        );
       }
     } catch (error) {
       clearBusyIndicator();
-      print('');
-      logger.error({ error }, 'Request failed');
+      print("");
+      logger.error({ error }, "Request failed");
       this.handleError(error);
     }
     return true;
@@ -250,14 +280,17 @@ export class CLIClient {
 
   private handleError(error: unknown): void {
     if (error instanceof Error) {
-      if (error.message.includes('401')) {
-        logger.error('Hint: Auth tokens may be invalid or expired. Run extraction script to refresh.');
-      } else if (error.message.includes('403')) {
-        logger.error('Hint: Access forbidden. Check if account has Lumo access.');
-      } else if (error.message.includes('404')) {
-        logger.error('Hint: API endpoint not found.');
+      if (error.message.includes("401")) {
+        logger.error(
+          "Hint: Auth tokens may be invalid or expired. Run extraction script to refresh.",
+        );
+      } else if (error.message.includes("403")) {
+        logger.error(
+          "Hint: Access forbidden. Check if account has Lumo access.",
+        );
+      } else if (error.message.includes("404")) {
+        logger.error("Hint: API endpoint not found.");
       }
     }
   }
 }
-

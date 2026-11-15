@@ -1,6 +1,12 @@
 // Metrics service using prom-client
 // Provides Prometheus-compatible metrics for monitoring
-import { Registry, Counter, Histogram, Gauge, collectDefaultMetrics } from 'prom-client';
+import {
+  Registry,
+  Counter,
+  Histogram,
+  Gauge,
+  collectDefaultMetrics,
+} from "prom-client";
 
 export interface MetricsConfig {
   enabled: boolean;
@@ -41,9 +47,21 @@ export class MetricsService {
   // Auth metrics
   readonly authFailuresTotal: Counter;
 
+  // Lumo completion metrics
+  readonly lumoCompletionsTotal: Counter;
+
   // Proton API metrics
   readonly protonApiRequestsTotal: Counter;
   readonly protonApiRequestDuration: Histogram;
+
+  // Pacing metrics
+  readonly pacingWaitsTotal: Counter;
+  readonly pacingWaitMs: Histogram;
+  readonly backoffRetriesTotal: Counter;
+
+  // Allowance metrics (from the final usage SSE chunk)
+  readonly lumoRemainingLimits: Gauge;
+  readonly lumoAppliedLimitCategory: Gauge;
 
   constructor(config: MetricsConfig) {
     this.registry = new Registry();
@@ -56,15 +74,15 @@ export class MetricsService {
     // HTTP metrics
     this.httpRequestsTotal = new Counter({
       name: `${prefix}http_requests_total`,
-      help: 'Total HTTP requests',
-      labelNames: ['endpoint', 'method', 'status', 'streaming'],
+      help: "Total HTTP requests",
+      labelNames: ["endpoint", "method", "status", "streaming"],
       registers: [this.registry],
     });
 
     this.httpRequestDuration = new Histogram({
       name: `${prefix}http_request_duration_seconds`,
-      help: 'HTTP request duration in seconds',
-      labelNames: ['endpoint', 'method'],
+      help: "HTTP request duration in seconds",
+      labelNames: ["endpoint", "method"],
       buckets: [0.1, 0.5, 1, 2, 5, 10, 30, 60],
       registers: [this.registry],
     });
@@ -72,66 +90,66 @@ export class MetricsService {
     // Message metrics
     this.messagesTotal = new Counter({
       name: `${prefix}messages_total`,
-      help: 'Total new messages (deduplicated)',
-      labelNames: ['role'],
+      help: "Total new messages (deduplicated)",
+      labelNames: ["role"],
       registers: [this.registry],
     });
 
     // Conversation metrics
     this.conversationsCreatedTotal = new Counter({
       name: `${prefix}conversations_created_total`,
-      help: 'Total conversations created',
+      help: "Total conversations created",
       registers: [this.registry],
     });
 
     // Tool call metrics
     this.toolCallsTotal = new Counter({
       name: `${prefix}tool_calls_total`,
-      help: 'Total tool calls',
-      labelNames: ['type', 'status', 'tool_name'],
+      help: "Total tool calls",
+      labelNames: ["type", "status", "tool_name"],
       registers: [this.registry],
     });
 
     // Error/warning metrics
     this.errorsTotal = new Counter({
       name: `${prefix}errors_total`,
-      help: 'Total errors logged',
-      labelNames: ['type'],
+      help: "Total errors logged",
+      labelNames: ["type"],
       registers: [this.registry],
     });
 
     this.warningsTotal = new Counter({
       name: `${prefix}warnings_total`,
-      help: 'Total warnings logged',
-      labelNames: ['type'],
+      help: "Total warnings logged",
+      labelNames: ["type"],
       registers: [this.registry],
     });
 
     // Continuation metrics
     this.invalidContinuationsTotal = new Counter({
       name: `${prefix}invalid_continuations_total`,
-      help: 'Invalid conversation continuations',
+      help: "Invalid conversation continuations",
       registers: [this.registry],
     });
 
     // Queue metrics
     this.requestQueueSize = new Gauge({
       name: `${prefix}request_queue_size`,
-      help: 'Current request queue size',
+      help: "Current request queue size",
       registers: [this.registry],
     });
 
     // Sync metrics
     this.syncOperationsTotal = new Counter({
       name: `${prefix}sync_operations_total`,
-      help: 'Sync operations by status',
-      labelNames: ['status'],
+      help: "Sync operations by status",
+      labelNames: ["status"],
       registers: [this.registry],
     });
 
     this.syncDuration = new Histogram({
       name: `${prefix}sync_duration_seconds`,
-      help: 'Sync operation duration in seconds',
+      help: "Sync operation duration in seconds",
       buckets: [0.1, 0.5, 1, 2, 5, 10, 30],
       registers: [this.registry],
     });
@@ -139,23 +157,65 @@ export class MetricsService {
     // Auth metrics
     this.authFailuresTotal = new Counter({
       name: `${prefix}auth_failures_total`,
-      help: 'Authentication failures',
+      help: "Authentication failures",
+      registers: [this.registry],
+    });
+
+    this.lumoCompletionsTotal = new Counter({
+      name: `${prefix}lumo_completions_total`,
+      help: "Lumo completions by billed tier and whether thinking was on",
+      labelNames: ["tier", "reasoning"],
       registers: [this.registry],
     });
 
     // Proton API metrics
     this.protonApiRequestsTotal = new Counter({
       name: `${prefix}proton_api_requests_total`,
-      help: 'Total Proton API requests',
-      labelNames: ['endpoint', 'method', 'status'],
+      help: "Total Proton API requests",
+      labelNames: ["endpoint", "method", "status"],
       registers: [this.registry],
     });
 
     this.protonApiRequestDuration = new Histogram({
       name: `${prefix}proton_api_request_duration_seconds`,
-      help: 'Proton API request duration in seconds',
-      labelNames: ['endpoint', 'method'],
+      help: "Proton API request duration in seconds",
+      labelNames: ["endpoint", "method"],
       buckets: [0.1, 0.5, 1, 2, 5, 10, 30, 60],
+      registers: [this.registry],
+    });
+
+    // Pacing metrics
+    this.pacingWaitsTotal = new Counter({
+      name: `${prefix}pacing_waits_total`,
+      help: "Outgoing requests by whether pacing delayed them",
+      labelNames: ["outcome"],
+      registers: [this.registry],
+    });
+
+    this.pacingWaitMs = new Histogram({
+      name: `${prefix}pacing_wait_ms`,
+      help: "Delay applied before an outgoing Proton request, in milliseconds",
+      buckets: [10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000],
+      registers: [this.registry],
+    });
+
+    this.backoffRetriesTotal = new Counter({
+      name: `${prefix}backoff_retries_total`,
+      help: "Retries after retryable Proton API errors (429/5xx)",
+      labelNames: ["reason"],
+      registers: [this.registry],
+    });
+
+    // Allowance metrics
+    this.lumoRemainingLimits = new Gauge({
+      name: `${prefix}lumo_remaining_limits`,
+      help: "Remaining Lumo allowance per bucket (lite/max/images), null on unlimited plans",
+      labelNames: ["bucket"],
+      registers: [this.registry],
+    });
+    this.lumoAppliedLimitCategory = new Gauge({
+      name: `${prefix}lumo_applied_limit_category`,
+      help: "Which bucket the last completion was billed against (1 = lite, 2 = max, 3 = images, 0 = other)",
       registers: [this.registry],
     });
   }

@@ -5,11 +5,13 @@
  * Uses StreamingToolDetector for detection and generateCallId for ID generation.
  */
 
-import { logger } from '../../app/logger.js';
-import { StreamingToolDetector } from './streaming-tool-detector.js';
-import { generateCallId } from './call-id.js';
-import type { ParsedToolCall } from './types.js';
-import type { OpenAIToolCall } from '../types.js';
+import { logger } from "../../app/logger.js";
+import { contentForLog } from "../../app/log-content.js";
+import { StreamingToolDetector } from "./streaming-tool-detector.js";
+import type { ToolSignature } from "./prefix.js";
+import { generateCallId } from "./call-id.js";
+import type { ParsedToolCall } from "./types.js";
+import type { OpenAIToolCall } from "../types.js";
 
 // ── Streaming tool processor ───────────────────────────────────────
 
@@ -27,6 +29,8 @@ export interface StreamingToolProcessor {
   finalize(): void;
   /** All tool calls emitted during streaming. */
   toolCallsEmitted: OpenAIToolCall[];
+  /** Unregistered names the stream tried to call, with counts. */
+  getRejectedToolNames(): Array<{ name: string; count: number }>;
 }
 
 /**
@@ -37,21 +41,35 @@ export interface StreamingToolProcessor {
  */
 export function createStreamingToolProcessor(
   hasCustomTools: boolean,
-  emitter: StreamingToolEmitter
+  emitter: StreamingToolEmitter,
+  knownToolNames?: Iterable<string>,
+  toolSignatures?: ToolSignature[],
 ): StreamingToolProcessor {
-  const detector = hasCustomTools ? new StreamingToolDetector() : null;
+  if (!hasCustomTools) {
+    logger.info(
+      "[tools] detector off (customTools disabled or client sent no tools[])",
+    );
+  } else {
+    logger.info({ known: [...(knownToolNames ?? [])] }, "[tools] detector on");
+  }
+  const detector = hasCustomTools
+    ? new StreamingToolDetector({ knownToolNames, toolSignatures })
+    : null;
   const toolCallsEmitted: OpenAIToolCall[] = [];
 
   function processToolCalls(completedToolCalls: ParsedToolCall[]): void {
     for (const tc of completedToolCalls) {
-      const callId = generateCallId(tc.name);
+      const callId = generateCallId(tc.name, true);
       toolCallsEmitted.push({
         id: callId,
-        type: 'function',
+        type: "function",
         function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
       });
       emitter.emitToolCall(callId, tc);
-      logger.debug({ tool: tc.name }, '[Server] Tool call emitted in stream');
+      logger.info(
+        { tool: tc.name, callId, args: contentForLog(tc.arguments) },
+        "[tools] executed (emitted to client)",
+      );
     }
   }
 
@@ -71,7 +89,17 @@ export function createStreamingToolProcessor(
         const { textToEmit, completedToolCalls } = detector.finalize();
         if (textToEmit) emitter.emitTextDelta(textToEmit);
         processToolCalls(completedToolCalls);
+        const rejected = detector.getRejectedToolNames();
+        if (rejected.length > 0) {
+          logger.warn(
+            { rejected },
+            "[tools] stream ended with rejected tool names",
+          );
+        }
       }
+    },
+    getRejectedToolNames(): Array<{ name: string; count: number }> {
+      return detector ? detector.getRejectedToolNames() : [];
     },
   };
 }
@@ -89,13 +117,24 @@ export interface AccumulatingToolProcessor {
  * Create a tool processor that accumulates text instead of emitting.
  * Used for non-streaming requests that still process the Lumo stream.
  */
-export function createAccumulatingToolProcessor(hasCustomTools: boolean): AccumulatingToolProcessor {
-  let accumulatedText = '';
+export function createAccumulatingToolProcessor(
+  hasCustomTools: boolean,
+  knownToolNames?: Iterable<string>,
+): AccumulatingToolProcessor {
+  let accumulatedText = "";
 
-  const processor = createStreamingToolProcessor(hasCustomTools, {
-    emitTextDelta(text) { accumulatedText += text; },
-    emitToolCall(_callId, _tc) { /* tool calls tracked in processor.toolCallsEmitted */ },
-  });
+  const processor = createStreamingToolProcessor(
+    hasCustomTools,
+    {
+      emitTextDelta(text) {
+        accumulatedText += text;
+      },
+      emitToolCall(_callId, _tc) {
+        /* tool calls tracked in processor.toolCallsEmitted */
+      },
+    },
+    knownToolNames,
+  );
 
   return {
     processor,

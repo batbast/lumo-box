@@ -1,0 +1,20 @@
+%% /api/send-hacker-message flow in carlostkd/Lumo-Api (index.js:1009)
+sequenceDiagram
+    autonumber
+    participant U as "You (curl / client)"
+    participant L as "Local server localhost:3000 (Node + Puppeteer)"
+    participant C as "carlostkd.ch (author's API)"
+    participant B as "Chromium logged into Lumo (your session)"
+    participant P as "Lumo / Proton servers"
+
+    U->>L: "POST /api/send-hacker-message {url: .../hmas/api.php?apikey=YOUR_KEY}"
+    Note over L: "checks url contains apikey= (HMAS key, not Proton token)"
+    L->>C: "fetch(url) - your IP + apikey leave your machine"
+    C-->>L: "message text (json/yaml/html/txt)"
+    Note over L: "extracts first string value, strips UI noise"
+    L->>B: "Puppeteer types message into chat input + Enter"
+    B->>P: "your Lumo session sends it as a normal prompt"
+    P-->>B: "LLM answer rendered in page"
+    B-->>L: "DOM polling of .assistant-msg-container"
+    L-->>U: "answer returned to you"
+    Note over U,P: "Proton token never leaves the box - but carlostkd.ch controls the prompt text, and it is written into your real Lumo chat history"

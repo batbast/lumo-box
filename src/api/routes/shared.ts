@@ -1,18 +1,27 @@
-import { randomUUID } from 'crypto';
-import type { Response } from 'express';
-import { getCustomToolsConfig } from '../../app/config.js';
-import { getMetrics } from '../../app/metrics';
-import type { CommandContext } from '../../app/commands.js';
-import type { EndpointDependencies, OpenAITool, OpenAIToolCall } from '../types.js';
-import type { ConversationId } from '../../conversations/types.js';
-import type { ChatResult, AssistantMessageData } from '../../lumo-client/index.js';
-import type { LumoUsage } from '../../lumo-client/types.js';
+import { randomUUID } from "crypto";
+import type { Response } from "express";
+import { getCustomToolsConfig } from "../../app/config.js";
+import { shouldRequestTitle } from "../request-prep.js";
+import { getMetrics } from "../../app/metrics";
+import { logger } from "../../app/logger.js";
+import type { CommandContext } from "../../app/commands.js";
+import type {
+  EndpointDependencies,
+  OpenAITool,
+  OpenAIToolCall,
+} from "../types.js";
+import type { ConversationId } from "../../conversations/types.js";
+import type {
+  ChatResult,
+  AssistantMessageData,
+  LumoUsage,
+  Turn,
+} from "../../lumo-client/index.js";
+import type { LumoModelTier } from "../../lumo-client/types.js";
+import type { OpenAIChatResponse } from "../types.js";
 
 // Re-export for convenience
-export { tryExecuteCommand, type CommandResult } from '../../app/commands.js';
-
-// Standard English-text approximation used for token estimation.
-const CHARS_PER_TOKEN = 4;
+export { tryExecuteCommand, type CommandResult } from "../../app/commands.js";
 
 // ── Tool call type for persistence ─────────────────────────────────
 
@@ -28,10 +37,10 @@ export interface ToolCallForPersistence {
  * Returns undefined if no tool calls were emitted.
  */
 export function mapToolCallsForPersistence(
-  toolCallsEmitted: OpenAIToolCall[]
+  toolCallsEmitted: OpenAIToolCall[],
 ): ToolCallForPersistence[] | undefined {
   if (toolCallsEmitted.length === 0) return undefined;
-  return toolCallsEmitted.map(tc => ({
+  return toolCallsEmitted.map((tc) => ({
     name: tc.function.name,
     arguments: tc.function.arguments,
     call_id: tc.id,
@@ -45,15 +54,26 @@ export interface RequestContext {
   commandContext: CommandContext;
   requestTitle: boolean;
 }
+/** Proton reports completion_tokens; prompt_tokens is estimated from request body. */
+export function toOpenAIChatUsage(
+  usage?: LumoUsage,
+): OpenAIChatResponse["usage"] | undefined {
+  if (usage?.completion_tokens == null) return undefined;
 
-/**
- * Build the common request context shared by all handler variants.
- * When conversationId is undefined (stateless request), requestTitle is false.
- */
+  const promptTokens = usage.prompt_tokens ?? 0;
+  return {
+    prompt_tokens: promptTokens,
+    completion_tokens: usage.completion_tokens,
+    total_tokens: promptTokens + usage.completion_tokens,
+  };
+}
+
+export { resolveInjectInto } from "../request-prep.js";
+
 export function buildRequestContext(
   deps: EndpointDependencies,
   conversationId: ConversationId | undefined,
-  tools?: OpenAITool[]
+  tools?: OpenAITool[],
 ): RequestContext {
   const serverToolsConfig = getCustomToolsConfig();
   return {
@@ -63,19 +83,69 @@ export function buildRequestContext(
       conversationId,
       authManager: deps.authManager,
     },
-    // Only request title for stateful conversations that haven't been titled yet
-    requestTitle: conversationId
-      ? deps.conversationStore?.get(conversationId)?.title === 'New Conversation'
-      : false,
+    requestTitle: shouldRequestTitle(deps, conversationId),
   };
 }
 
 // ── Persistence helpers ────────────────────────────────────────────
 
+/** Run the queued completion and persist title + assistant turn.
+ * Shared by both OpenAI routes; emit/error shaping stays with the callers. */
+export async function runCompletionAndPersist(
+  deps: EndpointDependencies,
+  ctx: RequestContext,
+  conversationId: ConversationId | undefined,
+  turns: Turn[],
+  processor: {
+    onChunk: (c: string) => void;
+    finalize(): void;
+    toolCallsEmitted: OpenAIToolCall[];
+  },
+  options: {
+    instructions?: string;
+    injectInstructionsInto?: "first" | "last";
+    modelTier: LumoModelTier;
+    enableReasoning: boolean;
+    onReasoning?: (content: string) => void;
+  },
+): Promise<ChatResult> {
+  const result = await deps.queue.add(async () =>
+    deps.lumoClient!.chatWithHistory(turns, processor.onChunk, {
+      requestTitle: ctx.requestTitle,
+      instructions: options.instructions,
+      injectInstructionsInto: options.injectInstructionsInto,
+      modelTier: options.modelTier,
+      enableReasoning: options.enableReasoning,
+      onReasoning: options.onReasoning,
+      coachAnnounceWithoutTool: ctx.hasCustomTools,
+      useNativeTools: !ctx.hasCustomTools,
+    }),
+  );
+
+  logger.debug("[Server] Stream completed");
+  processor.finalize();
+  persistTitle(result, deps, conversationId);
+  persistAssistantTurn(
+    deps,
+    conversationId,
+    result.message,
+    mapToolCallsForPersistence(processor.toolCallsEmitted),
+  );
+  getMetrics()?.lumoCompletionsTotal.inc({
+    tier: options.modelTier,
+    reasoning: options.enableReasoning ? "true" : "false",
+  });
+  return result;
+}
+
 /** Persist title if Lumo generated one. No-op for stateless requests. */
-export function persistTitle(result: ChatResult, deps: EndpointDependencies, conversationId: ConversationId | undefined): void {
+export function persistTitle(
+  result: ChatResult,
+  deps: EndpointDependencies,
+  conversationId: ConversationId | undefined,
+): void {
   if (!conversationId || !result.title || !deps.conversationStore) return;
-  deps.conversationStore.setTitle(conversationId, result.title);  // Already processed by LumoClient
+  deps.conversationStore.setTitle(conversationId, result.title); // Already processed by LumoClient
 }
 
 /**
@@ -94,7 +164,7 @@ export function persistAssistantTurn(
   deps: EndpointDependencies,
   conversationId: ConversationId | undefined,
   message: AssistantMessageData,
-  customToolCalls?: Array<{ name: string; arguments: string; call_id: string }>
+  customToolCalls?: Array<{ name: string; arguments: string; call_id: string }>,
 ): void {
   if (conversationId && deps.conversationStore) {
     // Custom tool calls: skip persistence (client will send back)
@@ -106,47 +176,16 @@ export function persistAssistantTurn(
     deps.conversationStore.appendAssistantResponse(conversationId, message);
   } else {
     // Stateless: track metric only (no persistence)
-    getMetrics()?.messagesTotal.inc({ role: 'assistant' });
+    getMetrics()?.messagesTotal.inc({ role: "assistant" });
   }
-}
-
-// ── Usage forwarding ───────────────────────────────────────────────
-
-/**
- * Build an OpenAI-style usage object from Proton's LumoUsage.
- *
- * Proton reports completion tokens but NOT prompt tokens (see LumoUsage docs).
- * To keep gateway cost accounting meaningful, prompt tokens are estimated from
- * the request payload at ~4 chars/token (a standard heuristic for English
- * text) and marked with a `prompt_tokensEstimated: true` flag so downstream
- * consumers know it is not an upstream-reported count. When Proton omits
- * completion tokens too, the completion count is estimated the same way and
- * flagged with `completion_tokensEstimated: true`.
- */
-export function buildOpenAIUsage(
-  usage: LumoUsage | undefined,
-  promptLength: number,
-  completionLength: number
-): { prompt_tokens: number; completion_tokens: number; total_tokens: number; prompt_tokensEstimated?: boolean; completion_tokensEstimated?: boolean } | null {
-  if (!usage) return null;
-  const completion = typeof usage.completion_tokens === 'number' && usage.completion_tokens > 0
-    ? usage.completion_tokens
-    : Math.ceil(completionLength / CHARS_PER_TOKEN);
-  const prompt = Math.ceil(promptLength / CHARS_PER_TOKEN);
-  const out: { prompt_tokens: number; completion_tokens: number; total_tokens: number; prompt_tokensEstimated?: boolean; completion_tokensEstimated?: boolean } = {
-    prompt_tokens: prompt,
-    completion_tokens: completion,
-    total_tokens: prompt + completion,
-  };
-  // Flag which side was estimated. Upstream normally reports completion
-  // tokens; when it does not, the completion count is our estimate.
-  if (typeof usage.completion_tokens !== 'number' || usage.completion_tokens <= 0) {
-    out.completion_tokensEstimated = true;
-  }
-  return out;
 }
 
 // ── ID generation ─────────────────────────────────────────────────
+
+/** Unix epoch seconds — the one clock source for API timestamps. */
+export function nowEpoch(): number {
+  return Math.floor(Date.now() / 1000);
+}
 
 /** Generate a response ID (`resp-xxx`). */
 export function generateResponseId(): string {
@@ -172,7 +211,7 @@ export function generateChatCompletionId(): string {
 
 /** Set standard SSE headers on the response. */
 export function setSSEHeaders(res: Response): void {
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
 }

@@ -1,4 +1,4 @@
-import { Response } from 'express';
+import { Request, Response } from "express";
 import {
   EndpointDependencies,
   OpenAIResponseRequest,
@@ -6,34 +6,38 @@ import {
   OutputItem,
   MessageOutputItem,
   FunctionCallOutputItem,
-} from '../../types.js';
-import { getServerConfig, getReasoningConfig } from '../../../app/config.js';
+  ReasoningOutputItem,
+} from "../../types.js";
+import { getServerConfig } from "../../../app/config.js";
+import { estimatePromptTokens } from "../../../app/token-estimate.js";
+import { logger } from "../../../app/logger.js";
+import { ResponseEventEmitter } from "./events.js";
+import type { Turn } from "../../../lumo-client/index.js";
+import type { ConversationId } from "../../../conversations/index.js";
+import { generateCallId } from "../../tools/call-id.js";
+import { createStreamingToolProcessor } from "../../tools/streaming-processor.js";
 import {
-  modelToTier,
-  normalizeModelId,
-  resolveReasoning,
-} from '../../../lumo-client/model-tier.js';
-import type { LumoModelTier } from '../../../lumo-client/types.js';
-import { logger } from '../../../app/logger.js';
-import { ResponseEventEmitter } from './events.js';
-import type { Turn } from '../../../lumo-client/index.js';
-import type { ConversationId } from '../../../conversations/index.js';
-import { generateCallId } from '../../tools/call-id.js';
-import { createStreamingToolProcessor } from '../../tools/streaming-processor.js';
+  extractClientToolNames,
+  extractClientToolSignatures,
+} from "../../tools/prefix.js";
 import {
   buildRequestContext,
-  persistTitle,
-  persistAssistantTurn,
   generateResponseId,
   generateItemId,
-  generateFunctionCallId,
   mapToolCallsForPersistence,
-  buildOpenAIUsage,
   tryExecuteCommand,
   setSSEHeaders,
+  nowEpoch,
+  runCompletionAndPersist,
   type ToolCallForPersistence,
-} from '../shared.js';
-import { sendServerError } from '../../error-handler.js';
+} from "../shared.js";
+import {
+  sendServerError,
+  isAuthError,
+  sendAuthRequired,
+} from "../../error-handler.js";
+import { getMetrics } from "../../../app/metrics.js";
+import { resolveRequestTier } from "../../request-prep.js";
 
 // ── Output building ────────────────────────────────────────────────
 
@@ -46,65 +50,59 @@ interface BuildOutputOptions {
   text: string;
   toolCalls?: ToolCall[] | null;
   itemId?: string;
+  reasoning?: string;
   reasoningItemId?: string;
-  reasoningContent?: string;
 }
 
 function buildOutputItems(options: BuildOutputOptions): OutputItem[] {
-  const { text, toolCalls, itemId, reasoningItemId, reasoningContent } =
-    options;
+  const { text, toolCalls, itemId, reasoning, reasoningItemId } = options;
+
+  const output: OutputItem[] = [];
+
+  if (reasoning) {
+    output.push({
+      type: "reasoning",
+      id: reasoningItemId || generateItemId(),
+      status: "completed",
+      content: [{ type: "reasoning_text", text: reasoning }],
+    } satisfies ReasoningOutputItem);
+  }
 
   const messageItem: MessageOutputItem = {
-    type: 'message',
+    type: "message",
     id: itemId || generateItemId(),
-    status: 'completed',
-    role: 'assistant',
+    status: "completed",
+    role: "assistant",
     content: [
       {
-        type: 'output_text',
+        type: "output_text",
         text,
         annotations: [],
       },
     ],
   };
 
-  const output: OutputItem[] = [];
-
-  if (reasoningContent) {
-    output.push({
-      type: 'reasoning',
-      id: reasoningItemId!,
-      status: 'completed',
-      summary: [],
-      content: [
-        {
-          type: 'reasoning_text',
-          text: reasoningContent,
-        },
-      ],
-    });
-  }
-
   output.push(messageItem);
 
   if (toolCalls && toolCalls.length > 0) {
     for (const toolCall of toolCalls) {
       const argumentsJson =
-        typeof toolCall.arguments === 'string'
+        typeof toolCall.arguments === "string"
           ? toolCall.arguments
           : JSON.stringify(toolCall.arguments);
 
       // Use pre-generated call_id if available, otherwise generate new one
       const callId =
-        'call_id' in toolCall
+        "call_id" in toolCall
           ? (toolCall as ToolCallForPersistence).call_id
-          : generateCallId(toolCall.name);
+          : generateCallId(toolCall.name, true);
 
       output.push({
-        type: 'function_call',
-        id: generateFunctionCallId(),
+        type: "function_call",
+        // Same value for id and call_id: some clients echo item.id as the next call_id.
+        id: callId,
         call_id: callId,
-        status: 'completed',
+        status: "completed",
         name: toolCall.name,
         arguments: argumentsJson,
       } satisfies FunctionCallOutputItem);
@@ -121,14 +119,22 @@ function createCompletedResponse(
   createdAt: number,
   request: OpenAIResponseRequest,
   output: OutputItem[],
-  reasoningEffort: 'none' | 'high',
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | null): OpenAIResponse {
+  completionTokens?: number,
+): OpenAIResponse {
+  const bytes = request.input
+    ? Buffer.byteLength(JSON.stringify(request.input), "utf8")
+    : 0;
+  const estimatedInputTokens = estimatePromptTokens(
+    bytes,
+    getServerConfig().promptTokenEstimation,
+    getServerConfig().promptTokenEstimationFactor ?? 1.0,
+  );
   return {
     id: responseId,
-    object: 'response',
+    object: "response",
     created_at: createdAt,
-    status: 'completed',
-    completed_at: Math.floor(Date.now() / 1000),
+    status: "completed",
+    completed_at: nowEpoch(),
     error: null,
     incomplete_details: null,
     instructions: request.instructions ?? null,
@@ -138,29 +144,30 @@ function createCompletedResponse(
     parallel_tool_calls: false,
     previous_response_id: request.previous_response_id ?? null,
     reasoning: {
-      effort: reasoningEffort,
+      effort: request.reasoning?.effort ?? null,
       summary: null,
     },
     store: request.store ?? false,
     temperature: request.temperature ?? 1.0,
     text: {
       format: {
-        type: 'text',
+        type: "text",
       },
     },
-    tool_choice: request.tools && request.tools.length > 0 ? 'auto' : 'none',
+    tool_choice: request.tools && request.tools.length > 0 ? "auto" : "none",
     tools: request.tools ?? [],
     top_p: 1.0,
-    truncation: 'auto',
-    usage: usage
-      ? {
-          input_tokens: usage.prompt_tokens,
-          input_tokens_details: { cached_tokens: 0 },
-          output_tokens: usage.completion_tokens,
-          output_tokens_details: { reasoning_tokens: 0 },
-          total_tokens: usage.total_tokens,
-        }
-      : null,
+    truncation: "auto",
+    usage:
+      completionTokens == null
+        ? null
+        : {
+            input_tokens: estimatedInputTokens,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens: completionTokens,
+            output_tokens_details: { reasoning_tokens: 0 },
+            total_tokens: estimatedInputTokens + completionTokens,
+          },
     user: request.user ?? null,
     metadata: request.metadata || {},
   };
@@ -169,6 +176,7 @@ function createCompletedResponse(
 // ── Unified handler ────────────────────────────────────────────────
 
 export async function handleRequest(
+  req: Request,
   res: Response,
   deps: EndpointDependencies,
   request: OpenAIResponseRequest,
@@ -176,28 +184,18 @@ export async function handleRequest(
   conversationId: ConversationId | undefined,
   streaming: boolean,
   instructions: string | undefined,
-  injectInstructionsInto: 'first' | 'last',
+  injectInstructionsInto: "first" | "last",
 ): Promise<void> {
   const id = generateResponseId();
   const itemId = generateItemId();
-  const createdAt = Math.floor(Date.now() / 1000);
-  const serverConfig = getServerConfig();
-  const model = request.model || serverConfig.apiModelName;
+  const createdAt = nowEpoch();
+  const {
+    name: model,
+    tier,
+    enableReasoning,
+    surfaceThinking,
+  } = resolveRequestTier(request.model, request.reasoning?.effort);
   const ctx = buildRequestContext(deps, conversationId, request.tools);
-
-  // Resolve tier (Lite/Max) and thinking mode from the inbound request.
-  const tier: LumoModelTier = request.model
-    ? modelToTier(normalizeModelId(request.model))
-    : serverConfig.defaultModelTier;
-  const reasoningConfig = getReasoningConfig();
-  const enableReasoning = resolveReasoning(request.reasoning?.effort, reasoningConfig.default === 'high');
-  const surfaceThinking = reasoningConfig.surfaceThinking;
-  const reasoningEffort = enableReasoning ? 'high' : 'none';
-  let reasoningItemId: string | undefined;
-  if (enableReasoning && surfaceThinking) {
-    reasoningItemId = generateItemId();
-  }
-  const messageOutputIndex = reasoningItemId ? 1 : 0;
 
   // Streaming setup
   const emitter = streaming ? new ResponseEventEmitter(res) : null;
@@ -205,79 +203,125 @@ export async function handleRequest(
     setSSEHeaders(res);
     emitter.emitResponseCreated(id, createdAt, model);
     emitter.emitResponseInProgress(id, createdAt, model);
-    if (reasoningItemId) {
-      emitter.emitReasoningItemAdded(reasoningItemId, 0);
-      emitter.emitReasoningPartAdded(reasoningItemId, 0, 0);
-    }
     emitter.emitOutputItemAdded(
-      { id: itemId, type: 'message', role: 'assistant', status: 'in_progress', content: [] },
-      messageOutputIndex
+      {
+        id: itemId,
+        type: "message",
+        role: "assistant",
+        status: "in_progress",
+        content: [],
+      },
+      0,
     );
-    emitter.emitContentPartAdded(itemId, messageOutputIndex, 0);
+    emitter.emitContentPartAdded(itemId, 0, 0);
   }
 
-  logger.debug({ hasCustomTools: ctx.hasCustomTools, toolCount: request.tools?.length }, '[Server] Tool detector state');
+  logger.debug(
+    { hasCustomTools: ctx.hasCustomTools, toolCount: request.tools?.length },
+    "[Server] Tool detector state",
+  );
 
-  let accumulatedText = '';
-  let reasoningContent = '';
-  let resultUsage: ReturnType<typeof buildOpenAIUsage> = null;
+  let accumulatedText = "";
+  let reasoningText = "";
+  let reasoningItemId: string | undefined;
+  let reasoningOutputIndex = 1;
   let toolCallsForPersist: ToolCallForPersistence[] | undefined;
+  let completionTokens: number | undefined;
 
   // Check for command before calling Lumo
   const commandResult = await tryExecuteCommand(turns, ctx.commandContext);
   if (commandResult) {
     accumulatedText = commandResult.response;
-    emitter?.emitOutputTextDelta(itemId, messageOutputIndex, 0, accumulatedText);
+    emitter?.emitOutputTextDelta(itemId, 0, 0, accumulatedText);
   } else {
     // Normal flow: call Lumo
-    let nextOutputIndex = reasoningItemId ? 2 : 1;
-    const processor = createStreamingToolProcessor(ctx.hasCustomTools, {
-      emitTextDelta(text) {
-        accumulatedText += text;
-        emitter?.emitOutputTextDelta(itemId, messageOutputIndex, 0, text);
+    let nextOutputIndex = 1;
+    const processor = createStreamingToolProcessor(
+      ctx.hasCustomTools,
+      {
+        emitTextDelta(text) {
+          accumulatedText += text;
+          emitter?.emitOutputTextDelta(itemId, 0, 0, text);
+        },
+        emitToolCall(callId, tc) {
+          emitter?.emitFunctionCallEvents(
+            callId,
+            callId,
+            tc.name,
+            JSON.stringify(tc.arguments),
+            nextOutputIndex++,
+          );
+        },
       },
-      emitToolCall(callId, tc) {
-        emitter?.emitFunctionCallEvents(id, callId, tc.name, JSON.stringify(tc.arguments), nextOutputIndex++);
-      },
-    });
+      extractClientToolNames(request.tools),
+      extractClientToolSignatures(request.tools),
+    );
+
+    const emitReasoning = (text: string) => {
+      if (!text) return;
+      reasoningText += text;
+      if (!emitter) return;
+      if (!reasoningItemId) {
+        reasoningItemId = generateItemId();
+        reasoningOutputIndex = nextOutputIndex++;
+        emitter.emitOutputItemAdded(
+          {
+            id: reasoningItemId,
+            type: "reasoning",
+            status: "in_progress",
+            content: [],
+          },
+          reasoningOutputIndex,
+        );
+        emitter.emitReasoningPartAdded(
+          reasoningItemId,
+          reasoningOutputIndex,
+          0,
+        );
+      }
+      emitter.emitReasoningTextDelta(
+        reasoningItemId,
+        reasoningOutputIndex,
+        0,
+        text,
+      );
+    };
 
     try {
-      const result = await deps.queue.add(async () =>
-        deps.lumoClient.chatWithHistory(turns, processor.onChunk, {
-          requestTitle: ctx.requestTitle,
+      const result = await runCompletionAndPersist(
+        deps,
+        ctx,
+        conversationId,
+        turns,
+        processor,
+        {
           instructions,
           injectInstructionsInto,
           modelTier: tier,
           enableReasoning,
-          onReasoning:
-            reasoningItemId && emitter
-              ? (text) => {
-                reasoningContent += text;
-                emitter.emitReasoningTextDelta(reasoningItemId!, 0, 0, text);
-              }
-              : undefined,
-        }),
+          onReasoning: surfaceThinking ? emitReasoning : undefined,
+        },
       );
 
-      logger.debug('[Server] Stream completed');
-
-      if (!emitter && surfaceThinking && result.reasoning) {
-        reasoningContent = result.reasoning;
+      if (surfaceThinking && !streaming && result.reasoning) {
+        reasoningText = result.reasoning;
+        reasoningItemId = reasoningItemId || generateItemId();
       }
-
-      processor.finalize();
-      resultUsage = buildOpenAIUsage(result.usage, result.promptLength ?? 0, result.completionLength ?? 0);
-      persistTitle(result, deps, conversationId);
-      toolCallsForPersist = mapToolCallsForPersistence(processor.toolCallsEmitted);
-
-      persistAssistantTurn(deps, conversationId, result.message, toolCallsForPersist);
+      toolCallsForPersist = mapToolCallsForPersistence(
+        processor.toolCallsEmitted,
+      );
+      completionTokens = result.usage?.completion_tokens;
     } catch (error) {
-      logger.error({ error: String(error) }, 'Response error');
+      logger.error({ error }, "Response error");
       if (emitter) {
         emitter.emitError(error as Error);
         res.end();
       } else {
-        sendServerError(res);
+        if (isAuthError(error)) {
+          sendAuthRequired(req, res);
+        } else {
+          sendServerError(res);
+        }
       }
       return;
     }
@@ -288,37 +332,63 @@ export async function handleRequest(
     const output = buildOutputItems({
       text: accumulatedText,
       itemId,
-      reasoningItemId,
       toolCalls: toolCallsForPersist,
-      reasoningContent,
+      reasoning: surfaceThinking ? reasoningText || undefined : undefined,
+      reasoningItemId,
     });
-    const response = createCompletedResponse(id, createdAt, request, output, reasoningEffort, resultUsage);
+    const response = createCompletedResponse(
+      id,
+      createdAt,
+      request,
+      output,
+      completionTokens,
+    );
 
     if (emitter) {
-      emitter.emitOutputTextDone(itemId, messageOutputIndex, 0, accumulatedText);
-      emitter.emitContentPartDone(itemId, messageOutputIndex, 0, accumulatedText);
+      if (reasoningItemId && reasoningText) {
+        emitter.emitReasoningTextDone(
+          reasoningItemId,
+          reasoningOutputIndex,
+          0,
+          reasoningText,
+        );
+        emitter.emitReasoningPartDone(
+          reasoningItemId,
+          reasoningOutputIndex,
+          0,
+          reasoningText,
+        );
+        emitter.emitOutputItemDone(
+          {
+            id: reasoningItemId,
+            type: "reasoning",
+            status: "completed",
+            content: [{ type: "reasoning_text", text: reasoningText }],
+          },
+          reasoningOutputIndex,
+        );
+      }
+      emitter.emitOutputTextDone(itemId, 0, 0, accumulatedText);
+      emitter.emitContentPartDone(itemId, 0, 0, accumulatedText);
       emitter.emitOutputItemDone(
         {
           id: itemId,
-          type: 'message',
-          role: 'assistant',
-          status: 'completed',
-          content: [{ type: 'output_text', text: accumulatedText, annotations: [] }],
+          type: "message",
+          role: "assistant",
+          status: "completed",
+          content: [
+            { type: "output_text", text: accumulatedText, annotations: [] },
+          ],
         },
-        messageOutputIndex
+        0,
       );
-      if (reasoningItemId) {
-        emitter.emitReasoningTextDone(reasoningItemId, 0, 0, reasoningContent);
-        emitter.emitReasoningPartDone(reasoningItemId, 0, 0, reasoningContent);
-        emitter.emitReasoningItemDone(reasoningItemId, 0, reasoningContent);
-      }
       emitter.emitResponseCompleted(response);
       res.end();
     } else {
       res.json(response);
     }
   } catch (error) {
-    logger.error({ error: String(error) }, 'Error sending response');
+    logger.error({ error }, "Error sending response");
     if (emitter) {
       emitter.emitError(error as Error);
       res.end();

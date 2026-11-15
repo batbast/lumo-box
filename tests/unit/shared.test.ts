@@ -11,9 +11,15 @@ import {
   generateFunctionCallId,
   generateChatCompletionId,
   persistAssistantTurn,
-  buildOpenAIUsage,
+  toOpenAIChatUsage,
+  resolveInjectInto,
 } from '../../src/api/routes/shared.js';
-import { generateCallId, extractToolNameFromCallId } from '../../src/api/tools/call-id.js';
+import {
+  generateCallId,
+  extractToolNameFromCallId,
+  isSyntheticCallId,
+  flattenClientToolItems,
+} from '../../src/api/tools/call-id.js';
 import { createAccumulatingToolProcessor } from '../../src/api/tools/streaming-processor.js';
 import type { EndpointDependencies } from '../../src/api/types.js';
 
@@ -38,11 +44,57 @@ describe('ID generators', () => {
     expect(id).toMatch(/^my_tool__[0-9a-f]{24}$/);
   });
 
+  it('generateCallId marks text-extracted ids as synthetic', () => {
+    const id = generateCallId('read', true);
+    expect(id).toMatch(/^read__synth__[0-9a-f]{24}$/);
+  });
+
   it('extractToolNameFromCallId extracts tool name from call_id', () => {
     expect(extractToolNameFromCallId('my_tool__abc123def456789012345678')).toBe('my_tool');
     expect(extractToolNameFromCallId('search__0123456789abcdef01234567')).toBe('search');
+    expect(extractToolNameFromCallId('read__synth__0123456789abcdef01234567')).toBe('read');
     expect(extractToolNameFromCallId('invalid_format')).toBeUndefined();
     expect(extractToolNameFromCallId('call_abc123')).toBeUndefined();
+  });
+
+  it('isSyntheticCallId only matches minted text-extracted ids', () => {
+    expect(isSyntheticCallId(generateCallId('read', true))).toBe(true);
+    expect(isSyntheticCallId(generateCallId('read'))).toBe(false);
+    expect(isSyntheticCallId('call_abc123')).toBe(false);
+  });
+
+  it('flattenClientToolItems flattens function_call_output into a user turn', () => {
+    const callId = generateCallId('read', true);
+    const sanitized = flattenClientToolItems([
+      { role: 'user', content: 'read the file' },
+      { type: 'function_call', call_id: callId, name: 'read', arguments: '{"path":"a"}' },
+      { type: 'function_call_output', call_id: callId, output: 'file contents' },
+    ]);
+
+    expect(sanitized).toEqual([
+      { role: 'user', content: 'read the file' },
+      { role: 'assistant', content: '```json\n{"name":"user:read","arguments":{"path":"a"}}\n```' },
+      { role: 'user', content: '[Tool Result: read]\nfile contents' },
+    ]);
+  });
+
+  it('flattenClientToolItems flattens chat-completions role:tool', () => {
+    const callId = generateCallId('search', true);
+    const sanitized = flattenClientToolItems([
+      { role: 'tool', tool_call_id: callId, content: 'hits' },
+    ]);
+    expect(sanitized).toEqual([
+      { role: 'user', content: '[Tool Result: search]\nhits' },
+    ]);
+  });
+
+  it('flattenClientToolItems also flattens OpenCode-style call_ ids', () => {
+    const sanitized = flattenClientToolItems([
+      { type: 'function_call_output', call_id: 'call_abc123', name: 'read', output: 'ok' },
+    ]);
+    expect(sanitized).toEqual([
+      { role: 'user', content: '[Tool Result: read]\nok' },
+    ]);
   });
 
   it('generateChatCompletionId returns chatcmpl-{uuid} format', () => {
@@ -77,6 +129,7 @@ describe('createAccumulatingToolProcessor', () => {
     expect(processor.toolCallsEmitted.length).toBe(1);
     expect(processor.toolCallsEmitted[0].function.name).toBe('search');
     expect(processor.toolCallsEmitted[0].function.arguments).toBe('{"q":"test"}');
+    expect(processor.toolCallsEmitted[0].id).toMatch(/^search__synth__[0-9a-f]{24}$/);
     expect(getAccumulatedText()).toContain('Result:');
     expect(getAccumulatedText()).toContain('Done.');
     expect(getAccumulatedText()).not.toContain('```json');
@@ -205,49 +258,25 @@ describe('persistAssistantTurn', () => {
   });
 });
 
-describe('buildOpenAIUsage', () => {
-  it('returns null when upstream reported no usage at all', () => {
-    expect(buildOpenAIUsage(undefined, 28, 40)).toBeNull();
-  });
-
-  it('estimates prompt tokens from promptLength at ~4 chars/token', () => {
-    const usage = buildOpenAIUsage({ completion_tokens: 25 }, 80, 400);
-
-    expect(usage).toEqual({
-      prompt_tokens: 20,
-      completion_tokens: 25,
-      total_tokens: 45,
-    });
-  });
-
-  it('does not flag the estimate when upstream reported completion tokens', () => {
-    const usage = buildOpenAIUsage({ completion_tokens: 10 }, 28, 16);
-    expect(usage).not.toHaveProperty('completion_tokensEstimated');
-    expect(usage).not.toHaveProperty('prompt_tokensEstimated');
-  });
-
-  it('flags completion as estimated when upstream omitted completion tokens', () => {
-    // completionLength=20 -> ceil(20/4) = 5 estimated completion tokens
-    const usage = buildOpenAIUsage({}, 28, 20);
-
-    expect(usage).toMatchObject({ completion_tokens: 5 });
-    expect(usage).toHaveProperty('completion_tokensEstimated', true);
-  });
-
-  it('treats zero upstream completion count as absent', () => {
-    const usage = buildOpenAIUsage({ completion_tokens: 0 }, 28, 8);
-
-    expect(usage).toMatchObject({ completion_tokens: 2 });
-    expect(usage).toHaveProperty('completion_tokensEstimated', true);
-  });
-
-  it('tolerates zero promptLength and zero completionLength', () => {
-    const usage = buildOpenAIUsage({ completion_tokens: 3 }, 0, 0);
-
-    expect(usage).toEqual({
+describe('toOpenAIChatUsage', () => {
+  it('maps completion tokens and leaves prompt unknown as 0', () => {
+    expect(toOpenAIChatUsage({ completion_tokens: 12 })).toEqual({
       prompt_tokens: 0,
-      completion_tokens: 3,
-      total_tokens: 3,
+      completion_tokens: 12,
+      total_tokens: 12,
     });
+  });
+
+  it('omits usage when Proton sent none', () => {
+    expect(toOpenAIChatUsage(undefined)).toBeUndefined();
+    expect(toOpenAIChatUsage({})).toBeUndefined();
+  });
+});
+
+describe('resolveInjectInto', () => {
+  it('forces last when tools are present to keep protocol fresh', () => {
+    // When custom tools are enabled, force 'last' so the protocol
+    // stays near the response and doesn't fall out of attention window.
+    expect(resolveInjectInto(3)).toBe('last');
   });
 });
