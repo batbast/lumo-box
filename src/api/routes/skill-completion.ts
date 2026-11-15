@@ -57,6 +57,11 @@ export interface SkillCompletionOptions {
   /** Live text streaming for intermediate rounds (final round streams via
    * the processor callback as usual; null on non-streaming requests). */
   streamText?: ((chunk: string) => void) | null;
+  /**
+   * Persist this text instead of Lumo's raw reply (structured output: the
+   * client receives the cleaned JSON, so the history it sends back matches).
+   */
+  persistContent?: () => string;
 }
 
 export interface SkillCompletionResult extends ChatResult {

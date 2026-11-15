@@ -24,6 +24,11 @@ import {
   tryPrepareTools,
   augmentWithSkillTools,
 } from "../../request-prep.js";
+import {
+  buildJsonFormatInstruction,
+  parseTextFormat,
+} from "../../response-format.js";
+import type { JsonResponseFormat } from "../../response-format.js";
 
 import type { ConversationId } from "../../../conversations/index.js";
 
@@ -142,11 +147,24 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
       }
 
       // ===== Build instructions (injected in LumoClient, not persisted) =====
+      // Structured output: Lumo has no JSON mode, so the requested format is
+      // passed on as an instruction and the reply is cleaned of its code fence.
+      let jsonFormat: JsonResponseFormat | undefined;
+      try {
+        jsonFormat = parseTextFormat(request.text);
+      } catch (error) {
+        return sendInvalidRequest(
+          res,
+          error instanceof Error ? error.message : "Invalid text.format",
+          "text.format",
+          "invalid_response_format",
+        );
+      }
       const prepared = tryPrepareTools(
         request.tools,
         request.tool_choice,
         request.instructions,
-        undefined,
+        jsonFormat ? buildJsonFormatInstruction(jsonFormat) : undefined,
         turns.filter((t) => t.role === "user").length > 1,
       );
       if (!prepared.ok) {
@@ -192,6 +210,7 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
         injectInto,
         augmented.clientTools,
         projectName,
+        !!jsonFormat,
       );
     } catch (error) {
       respondToRouteError(res, error);

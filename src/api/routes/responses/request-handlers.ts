@@ -37,6 +37,7 @@ import { getMetrics } from "../../../app/metrics.js";
 import { resolveRequestTier } from "../../request-prep.js";
 import type { FunctionTool } from "../../../proton/chat-completions-body.js";
 import { runSkillCompletionLoop } from "../skill-completion.js";
+import { echoTextFormat, stripJsonFences } from "../../response-format.js";
 
 // ── Output building ────────────────────────────────────────────────
 
@@ -151,9 +152,7 @@ function createCompletedResponse(
     store: request.store ?? false,
     temperature: request.temperature ?? 1.0,
     text: {
-      format: {
-        type: "text",
-      },
+      format: echoTextFormat(request.text),
     },
     tool_choice: request.tools && request.tools.length > 0 ? "auto" : "none",
     tools: request.tools ?? [],
@@ -188,6 +187,8 @@ export async function handleRequest(
   injectInstructionsInto: "first" | "last" | "system",
   clientTools?: FunctionTool[],
   projectName?: string,
+  /** Structured output requested (text.format json_object/json_schema). */
+  jsonMode = false,
 ): Promise<void> {
   const id = generateResponseId();
   const itemId = generateItemId();
@@ -256,12 +257,16 @@ export async function handleRequest(
       {
         emitTextDelta(text) {
           accumulatedText += text;
-          emitter?.emitOutputTextDelta(
-            itemId,
-            messageOutputIndex,
-            0,
-            text,
-          );
+          // JSON mode: Lumo's reply is cleaned as a whole (fences and prose
+          // around the JSON removed), so partial deltas would leak the fence.
+          if (!jsonMode) {
+            emitter?.emitOutputTextDelta(
+              itemId,
+              messageOutputIndex,
+              0,
+              text,
+            );
+          }
         },
         emitToolCall(callId, tc) {
           emitter?.emitFunctionCallEvents(
@@ -327,6 +332,9 @@ export async function handleRequest(
           projectName,
           streamText: streaming
             ? (t: string) => emitter?.emitOutputTextDelta(itemId, 0, 0, t)
+            : undefined,
+          persistContent: jsonMode
+            ? () => stripJsonFences(accumulatedText)
             : undefined,
         },
       );
@@ -399,6 +407,9 @@ export async function handleRequest(
 
   // Build and send response (shared for both command and normal flow)
   try {
+    if (jsonMode) {
+      accumulatedText = stripJsonFences(accumulatedText);
+    }
     const output = buildOutputItems({
       text: accumulatedText,
       itemId,
@@ -416,6 +427,17 @@ export async function handleRequest(
     );
 
     if (emitter) {
+      // JSON mode suppressed the raw deltas, so nothing was streamed yet:
+      // hand the client the cleaned JSON as a single delta (same contract as
+      // the chat route, which emits one content delta in json mode).
+      if (jsonMode) {
+        emitter.emitOutputTextDelta(
+          itemId,
+          messageOutputIndex,
+          0,
+          accumulatedText,
+        );
+      }
       if (reasoningItemId && reasoningText) {
         emitter.emitReasoningTextDone(
           reasoningItemId,

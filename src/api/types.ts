@@ -214,6 +214,8 @@ export interface OpenAIResponseRequest {
   store?: boolean;
   metadata?: Record<string, string>;
   tools?: any[];
+  // Structured output: { format: { type: 'text' | 'json_object' | 'json_schema', schema? } }.
+  text?: { format?: { type: string; name?: string; schema?: unknown } };
   tool_choice?:
     | "none"
     | "auto"

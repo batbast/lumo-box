@@ -32,6 +32,56 @@ export function parseResponseFormat(value: unknown): JsonResponseFormat | undefi
     throw new Error(`Unsupported response_format.type '${String(obj.type)}'`);
 }
 
+/**
+ * Parse the Responses API `text` field (`text.format`). Same formats as
+ * response_format, but the Responses API puts name/schema next to type
+ * instead of nesting them under json_schema.
+ */
+export function parseTextFormat(value: unknown): JsonResponseFormat | undefined {
+    if (value === undefined || value === null) {
+        return undefined;
+    }
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        throw new Error('text must be an object');
+    }
+    const format = (value as { format?: unknown }).format;
+    if (format === undefined || format === null) {
+        return undefined;
+    }
+    if (typeof format !== 'object' || Array.isArray(format)) {
+        throw new Error('text.format must be an object');
+    }
+    const spec = format as { type?: unknown; name?: string; schema?: unknown };
+    if (spec.type === undefined || spec.type === 'text') {
+        return undefined;
+    }
+    if (spec.type === 'json_object') {
+        return { kind: 'json_object' };
+    }
+    if (spec.type === 'json_schema') {
+        if (spec.schema === undefined) {
+            throw new Error('text.format.schema is required');
+        }
+        return { kind: 'json_schema', schema: spec.schema, name: spec.name };
+    }
+    throw new Error(`Unsupported text.format.type '${String(spec.type)}'`);
+}
+
+/** Echo a request's text.format in the response body (default: text). */
+export function echoTextFormat(
+    text: unknown,
+): { type: string; [key: string]: unknown } {
+    const format = (text as { format?: unknown } | null | undefined)?.format;
+    if (
+        typeof format === 'object' &&
+        format !== null &&
+        typeof (format as { type?: unknown }).type === 'string'
+    ) {
+        return format as { type: string; [key: string]: unknown };
+    }
+    return { type: 'text' };
+}
+
 export function buildJsonFormatInstruction(format: JsonResponseFormat): string {
     const template = getServerInstructionsConfig().forJsonFormat;
     const schema = format.kind === 'json_schema'

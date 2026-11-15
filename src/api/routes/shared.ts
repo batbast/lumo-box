@@ -144,6 +144,11 @@ export async function runCompletionAndPersist(
     /** Per-request project (x-lumo-project): new conversations land in the
      * project's space instead of the default one. */
     projectName?: string;
+    /**
+     * Persist this text instead of Lumo's raw reply (structured output: the
+     * client receives the cleaned JSON, so the history it sends back matches).
+     */
+    persistContent?: () => string;
   },
 ): Promise<ChatResult> {
   const result = await deps.queue.add(
@@ -174,7 +179,9 @@ export async function runCompletionAndPersist(
   persistAssistantTurn(
     store,
     conversationId,
-    result.message,
+    options.persistContent
+      ? { ...result.message, content: options.persistContent() }
+      : result.message,
     mapToolCallsForPersistence(processor.toolCallsEmitted),
   );
   getMetrics()?.lumoCompletionsTotal.inc({

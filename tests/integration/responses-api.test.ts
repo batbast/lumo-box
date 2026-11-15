@@ -525,6 +525,85 @@ describe("/v1/responses", () => {
     });
   });
 
+  describe('structured output (text.format)', () => {
+    const FENCED = '```json\n{"answer":42}\n```';
+
+    function mockFencedJson(ts: TestServer) {
+      return vi.spyOn(ts.deps.lumoClient, 'chatWithHistory').mockImplementation(
+        async (_turns, onChunk) => {
+          onChunk?.(FENCED);
+          return { message: { content: FENCED } };
+        },
+      );
+    }
+
+    it('rejects an unsupported text.format type with 400', async () => {
+      const ts = await createTestServer('success');
+      try {
+        const res = await postResponses(ts, {
+          model: 'lumo',
+          input: 'Give me JSON',
+          text: { format: { type: 'xml' } },
+        });
+        expect(res.status).toBe(400);
+        const body = await res.json();
+        expect(body.error.code).toBe('invalid_response_format');
+        expect(body.error.param).toBe('text.format');
+      } finally {
+        await ts.close();
+      }
+    });
+
+    it('strips the code fence and echoes text.format (non-streaming)', async () => {
+      const ts = await createTestServer('success');
+      try {
+        const chat = mockFencedJson(ts);
+        const res = await postResponses(ts, {
+          model: 'lumo',
+          input: 'Give me JSON',
+          text: { format: { type: 'json_object' } },
+        });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        const message = body.output.find((item: any) => item.type === 'message');
+        expect(message.content[0].text).toBe('{"answer":42}');
+        expect(body.text.format).toEqual({ type: 'json_object' });
+        // The schema instruction reaches Lumo, not the persisted history.
+        const instructions = chat.mock.calls[0][2]?.instructions ?? '';
+        expect(instructions).toContain('Respond ONLY with valid JSON');
+      } finally {
+        await ts.close();
+      }
+    });
+
+    it('does not stream the raw code fence (streaming)', async () => {
+      const ts = await createTestServer('success');
+      try {
+        mockFencedJson(ts);
+        const res = await postResponses(ts, {
+          model: 'lumo',
+          input: 'Give me JSON',
+          stream: true,
+          text: { format: { type: 'json_object' } },
+        });
+        expect(res.status).toBe(200);
+        const events = parseSSEEvents(await res.text());
+        const deltas = events
+          .filter((e) => (e.data as any)?.type === 'response.output_text.delta')
+          .map((e) => (e.data as any).delta);
+        expect(deltas.join('')).toBe('{"answer":42}');
+        expect(deltas.join('')).not.toContain('```');
+        const completed = events.find((e) => (e.data as any)?.type === 'response.completed');
+        const message = (completed!.data as any).response.output.find(
+          (item: any) => item.type === 'message',
+        );
+        expect(message.content[0].text).toBe('{"answer":42}');
+      } finally {
+        await ts.close();
+      }
+    });
+  });
+
   describe("error scenarios", () => {
     it("error scenario returns response with error", async () => {
       const ts = await createTestServer("error");
