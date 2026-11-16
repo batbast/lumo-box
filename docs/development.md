@@ -201,6 +201,8 @@ A Grafana dashboard is included at [`grafana-lumo-box-dashboard.json`](../grafan
 
 ## Release
 
+Every local commit bumps `package.json` to the next `-dev.N` (prek pre-commit hook, [`scripts/bump-version.sh`](../scripts/bump-version.sh)), so a running process always reports which build it is — `1.1.0` → `1.1.1-dev.1` → `1.1.1-dev.2` … semantic-release overwrites that with the real release number at release time.
+
 Push to `dev` or `main` runs tests, then semantic-release (tag, CHANGELOG, GitHub Release, GHCR).
 
 - `dev` → `vX.Y.Z-dev.N` and `…/lumo-box:dev` (pre-release)
