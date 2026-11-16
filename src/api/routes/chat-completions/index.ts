@@ -154,7 +154,7 @@ export function createChatCompletionsRouter(
 
       const modelError = invalidModelOrEffort(
         request.model,
-        request.reasoning_effort,
+        request.reasoning_effort ?? request.reasoning?.effort,
         "reasoning_effort",
       );
       if (modelError) {
@@ -271,7 +271,9 @@ async function handleChatRequest(
     tier,
     enableReasoning,
     surfaceThinking,
-  } = resolveRequestTier(request.model, request.reasoning_effort);
+  // Chat clients send either reasoning_effort (string) or reasoning.effort
+  // (object); honour both so the thinking preference is not silently lost.
+  } = resolveRequestTier(request.model, request.reasoning_effort ?? request.reasoning?.effort);
   const ctx = buildRequestContext(deps, conversationId, effectiveTools);
   let jsonMode = false;
   try {

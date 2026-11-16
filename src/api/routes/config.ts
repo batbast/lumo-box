@@ -661,7 +661,8 @@ function renderConfigPage(isAuthenticated: boolean, localUi: boolean): string {
       markAllRows();
     }
 
-    let navOpen = new Set(JSON.parse(localStorage.getItem('lumo-box-config-nav-open') || '[]'));
+    let navOpen;
+    try { navOpen = new Set(JSON.parse(localStorage.getItem('lumo-box-config-nav-open') || '[]')); } catch (e) { navOpen = new Set(); }
     function saveNavOpen() {
       try { localStorage.setItem('lumo-box-config-nav-open', JSON.stringify([...navOpen])); } catch (e) {}
     }

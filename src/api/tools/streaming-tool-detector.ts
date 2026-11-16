@@ -30,6 +30,7 @@ import { logger } from "../../app/logger.js";
 import { contentForLog } from "../../app/log-content.js";
 import { getCustomToolsConfig } from "../../app/config.js";
 import {
+  argsFitSignature,
   inferToolFromArguments,
   stripToolPrefix,
   type ToolSignature,
@@ -779,6 +780,33 @@ export class StreamingToolDetector {
     });
   }
 
+  /**
+   * Recover a call whose arguments sit beside `name` instead of inside
+   * `arguments`. Without this the call is logged as "missing arguments" and
+   * dropped, and the client just re-sends the prompt (a live loop with
+   * lumo-max calling `batch`).
+   *
+   * Only approved when the keys actually fit the tool's declared parameters,
+   * so a prose JSON object that merely mentions a tool name stays text.
+   */
+  private salvageFlattenedCall(
+    parsed: Record<string, unknown>,
+    canonical: string,
+  ): ParsedToolCall | null {
+    const args: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (key === "name" || key === "type") continue;
+      args[key] = value;
+    }
+    const signature = this.toolSignatures.find((s) => s.name === canonical);
+    if (!signature || !argsFitSignature(args, signature)) return null;
+    logger.info(
+      { tool: canonical, keys: Object.keys(args) },
+      "[tools] tool call recovered from flattened arguments",
+    );
+    return { name: canonical, arguments: args };
+  }
+
   /** Strict JSON, then jammed objects, then lenient strings (newlines / quotes). */
   private parseAllToolCalls(content: string): ParsedToolCall[] {
     const prefix = getCustomToolsConfig().prefix;
@@ -799,7 +827,8 @@ export class StreamingToolDetector {
     // Fallback only when extraction found nothing; when it found calls whose
     // names were rejected, re-parsing the same content would double-count.
     if (calls.length === 0 && extracted.length === 0) {
-      this.tryParseToolCall(content);
+      const salvaged = this.tryParseToolCall(content);
+      if (salvaged) calls.push(salvaged);
     } else if (extracted.length > 1) {
       logger.info(
         { count: calls.length },
@@ -833,13 +862,17 @@ export class StreamingToolDetector {
           arguments: normalized.arguments,
         };
       }
-      // JSON parsed but schema invalid - only track if it has a name (looks like attempted tool call)
+      // JSON parsed but schema invalid. Before giving up, try the flattened
+      // shape the models emit when they copy a tool's own schema instead of
+      // the {name, arguments} envelope: {"name":"bash","command":"ls"}.
+      // Gated on the name being a declared tool, so prose JSON stays text.
       if ("name" in parsed && typeof parsed.name === "string") {
         const prefix = getCustomToolsConfig().prefix;
         const toolName = stripToolPrefix(parsed.name, prefix);
-        if (!this.isKnownTool(toolName)) {
-          return null;
-        }
+        const canonical = this.matchKnownTool(toolName);
+        if (!canonical) return null;
+        const flattened = this.salvageFlattenedCall(parsed, canonical);
+        if (flattened) return flattened;
         if (logInvalid)
           this.trackInvalidToolCall("missing arguments", content, toolName);
       }

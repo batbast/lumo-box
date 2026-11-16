@@ -7,7 +7,39 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { convertOpenAIChatMessages, convertOpenAIResponseMessages, convertToolMessage } from '../../src/api/message-converter.js';
+import { convertOpenAIChatMessages, convertOpenAIResponseMessages, convertToolMessage, extractSystemMessage } from '../../src/api/message-converter.js';
+
+describe('extractSystemMessage', () => {
+  it('merges every system/developer message, not just the first', () => {
+    // jcode/OpenCode-style agents inject system reminders mid-conversation;
+    // taking only the first silently dropped all later instructions.
+    const merged = extractSystemMessage([
+      { role: 'system', content: 'Base rules' },
+      { role: 'user', content: 'hi' },
+      { role: 'system', content: 'Reminder: stay in scope' },
+      { role: 'developer', content: 'Extra dev guidance' },
+    ] as never);
+    expect(merged).toContain('Base rules');
+    expect(merged).toContain('Reminder: stay in scope');
+    expect(merged).toContain('Extra dev guidance');
+  });
+
+  it('returns undefined with no system messages', () => {
+    expect(extractSystemMessage([{ role: 'user', content: 'hi' }] as never)).toBeUndefined();
+  });
+});
+
+describe('unknown roles', () => {
+  it('treats unrecognized roles as user input, not assistant voice', async () => {
+    // Legacy function-calling echo: mislabeled as assistant, the model
+    // starts imitating its own tool outputs.
+    const turns = await convertOpenAIChatMessages([
+      { role: 'function', name: 'get_weather', content: 'sunny' } as never,
+    ]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].role).toBe('user');
+  });
+});
 
 describe('image input', () => {
   it('extracts image_url parts from user messages', async () => {

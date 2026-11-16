@@ -12,6 +12,7 @@
  */
 
 import type { LumoUsage } from "../lumo-client/types.js";
+import { logger } from "../app/logger.js";
 
 function pickString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
@@ -120,6 +121,18 @@ export class V2StreamProcessor {
   private dispatch(obj: Record<string, unknown>, out: V2StreamMessage[]): void {
     const objectType = obj.object;
 
+    // Unknown upstream event types are dropped; log them so a schema
+    // change upstream is visible in our logs instead of a silent stall.
+    if (
+      typeof objectType === "string" &&
+      objectType !== "chat.completion.chunk" &&
+      objectType !== "chat.tool_call" &&
+      objectType !== "chat.tool_result" &&
+      objectType !== "lumo.image_data"
+    ) {
+      logger.debug({ object: objectType }, "[lumo] unknown stream event; dropped");
+    }
+
     if (objectType === "chat.tool_call") {
       const tc = (obj.tool_call ?? {}) as {
         id?: string;
@@ -212,6 +225,9 @@ export class V2StreamProcessor {
       return;
     }
     const topTarget = typeof obj.target === "string" ? obj.target : undefined;
+    if (topTarget && !["message", "reasoning", "tool_call"].includes(topTarget)) {
+      logger.debug({ target: topTarget }, "[lumo] unknown delta target; treated as message");
+    }
     this.processDelta(choice.delta, topTarget, out);
   }
 

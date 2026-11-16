@@ -58,6 +58,16 @@ describe('isToolCallJson', () => {
     expect(isToolCallJson({ name: 'user:bash', command: 'ls' })).toBe(true);
     expect(isToolCallJson({ name: 'Max', alter: 30 })).toBe(false);
   });
+
+  it('accepts a nested tool_calls array with no arguments wrapper', () => {
+    // Live failure: the client declared `batch` unprefixed and lumo-max echoed
+    // its schema ({"name","intent","tool_calls"}) instead of wrapping args in
+    // "arguments". Rejected as "missing arguments", the client re-sent the
+    // prompt and the turn looped.
+    expect(isToolCallJson({ name: 'batch', intent: 'read files', tool_calls: [{ tool: 'read' }] })).toBe(true);
+    expect(isToolCallJson({ name: 'batch', tool_calls: 'nope' })).toBe(false);
+    expect(isToolCallJson({ name: 'batch', intent: 'x' })).toBe(false);
+  });
 });
 
 describe('parseToolCallJson', () => {
@@ -77,6 +87,15 @@ describe('parseToolCallJson', () => {
     expect(parseToolCallJson({ name: 'user:bash', command: 'ls -la' })).toEqual({
       name: 'user:bash',
       arguments: { command: 'ls -la' },
+    });
+  });
+
+  it('lifts a nested tool_calls array into arguments', () => {
+    expect(
+      parseToolCallJson({ name: 'batch', tool_calls: [{ tool: 'read', file_path: 'a.ts' }] }),
+    ).toEqual({
+      name: 'batch',
+      arguments: { tool_calls: [{ tool: 'read', file_path: 'a.ts' }] },
     });
   });
 });

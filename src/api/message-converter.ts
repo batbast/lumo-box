@@ -147,18 +147,22 @@ export function convertToolMessage(
 /**
  * Extract system/developer message content from a ChatMessage array.
  * Exported for routes to build instructions.
+ * All of them are merged: clients (jcode/OpenCode-style agents) inject
+ * system reminders mid-conversation, and taking only the first silently
+ * dropped every later instruction.
  */
 export function extractSystemMessage(
   messages: OpenAIChatMessage[],
 ): string | undefined {
-  const systemMsg = messages.find(
-    (m) => m.role === "system" || (m.role as string) === "developer",
-  );
-  if (systemMsg && "content" in systemMsg) {
-    const content = extractTextContent(systemMsg.content);
-    return content || undefined;
-  }
-  return undefined;
+  const parts = messages
+    .filter(
+      (m) =>
+        (m.role === "system" || (m.role as string) === "developer") &&
+        "content" in m,
+    )
+    .map((m) => extractTextContent(m.content))
+    .filter((content) => content !== "");
+  return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 
 /**
@@ -198,7 +202,11 @@ export async function convertOpenAIChatMessages(
 
     const rawContent = "content" in msg ? msg.content : undefined;
     const text = extractTextContent(rawContent);
-    const role = msg.role === "user" ? Role.User : Role.Assistant;
+    // Only an explicit assistant turn is the model's own voice. Anything
+    // else (user, tool echoes flattenToolItem declined, legacy "function"
+    // role) is client-provided input; defaulting unknown roles to assistant
+    // made the model imitate its own tool outputs.
+    const role = msg.role === "assistant" ? Role.Assistant : Role.User;
 
     if (role === Role.User) {
       // Like the web client: one <lumo-image source="user"> marker per image, in the

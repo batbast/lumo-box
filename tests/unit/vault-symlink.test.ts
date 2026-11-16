@@ -70,4 +70,24 @@ describe('writeVault across symlinks', () => {
     expect(readFileSync(vaultPath).length).toBeGreaterThan(0);
     expect(readdirSync(sessionsDir)).toEqual(['vault.enc']);
   });
+
+  it('reports a corrupted vault instead of throwing SyntaxError', async () => {
+    // A half-written or schema-drifted vault used to exit the server with a
+    // raw SyntaxError from JSON.parse. It must say what to do instead.
+    const dir = mkdtempSync(join(tmpdir(), 'lumo-vault-corrupt-'));
+    dirs.push(dir);
+    const keyConfig = keyConfigFor(dir);
+    const vaultPath = join(dir, 'vault.enc');
+
+    // Same key, valid GCM envelope, plaintext body is not JSON.
+    const key = readFileSync(keyConfig.keyFilePath);
+    const { createCipheriv, randomBytes } = await import('crypto');
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    const body = Buffer.concat([cipher.update('not json at all', 'utf8'), cipher.final()]);
+    writeFileSync(vaultPath, Buffer.concat([nonce, body, cipher.getAuthTag()]), { mode: 0o600 });
+
+    const { readVault } = await import('../../src/auth/vault/vault.js');
+    await expect(readVault(vaultPath, keyConfig)).rejects.toThrow(/corrupted/i);
+  });
 });

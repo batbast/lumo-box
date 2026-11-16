@@ -18,10 +18,15 @@ export function parseToolChoice(value: unknown): ResolvedToolChoice {
     if (value === 'required') {
         return { mode: 'required' };
     }
-    if (typeof value === 'object' && value !== null) {
-        const obj = value as { type?: unknown; function?: { name?: unknown } };
-        if (obj.type === 'function' && typeof obj.function?.name === 'string' && obj.function.name) {
-            return { mode: 'named', name: obj.function.name };
+    if (typeof value === "object" && value !== null) {
+        const obj = value as { type?: unknown; function?: { name?: unknown }; name?: unknown };
+        if (obj.type === 'function') {
+            // Nested chat-completions shape and flat Responses-API shape.
+            const name = typeof obj.function?.name === 'string' ? obj.function.name
+                : typeof obj.name === 'string' ? obj.name : undefined;
+            if (name) {
+                return { mode: 'named', name };
+            }
         }
     }
     throw new Error('Invalid tool_choice');
@@ -34,7 +39,13 @@ export function toolsForChoice(tools: OpenAITool[] | undefined, choice: Resolved
     }
     if (choice.mode === 'named') {
         const match = tools.filter((t) => t.function?.name === choice.name);
-        return match.length > 0 ? match : undefined;
+        // Unknown name (client filtered tools or case drift): advertise all
+        // tools instead of none. Advertising zero tools while instructing
+        // the model to call that tool made it write fake calls as prose.
+        if (match.length === 0) {
+            return tools;
+        }
+        return match;
     }
     return tools;
 }

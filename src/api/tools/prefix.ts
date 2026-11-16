@@ -89,6 +89,21 @@ export function extractClientToolSignatures(tools?: OpenAITool[]): ToolSignature
   return out;
 }
 
+/** True when `args` fit one tool's declared parameters: all required
+ * present, no key outside its properties. Used to approve a recovered
+ * flattened call instead of guessing from the name alone. */
+export function argsFitSignature(
+  args: Record<string, unknown>,
+  signature: ToolSignature,
+): boolean {
+  const keys = Object.keys(args);
+  return (
+    signature.required.length > 0 &&
+    signature.required.every((r) => keys.includes(r)) &&
+    keys.every((k) => signature.properties.includes(k))
+  );
+}
+
 /**
  * The one tool whose parameters match an argument-only object: every
  * required parameter present, no key outside its properties. Several
@@ -101,12 +116,7 @@ export function inferToolFromArguments(
 ): string | null {
   const keys = Object.keys(args);
   if (keys.length === 0) return null;
-  const fits = signatures.filter(
-    (s) =>
-      s.required.length > 0 &&
-      s.required.every((r) => keys.includes(r)) &&
-      keys.every((k) => s.properties.includes(k)),
-  );
+  const fits = signatures.filter((s) => argsFitSignature(args, s));
   if (fits.length === 0) return null;
   const best = Math.max(...fits.map((s) => s.required.length));
   const top = fits.filter((s) => s.required.length === best);

@@ -93,7 +93,17 @@ export interface OpenAIChatRequest {
   max_completion_tokens?: number;
   // Thinking mode: 'none' disables; 'low'/'medium'/'high' enable reasoning.
   reasoning_effort?:
-    "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "default" | null;
+    | "none"
+    | "minimal"
+    | "low"
+    | "medium"
+    | "high"
+    | "xhigh"
+    | "default"
+    | null;
+  // Responses-API style reasoning object, also accepted on chat/completions
+  // by current clients (OpenAI documents it on both endpoints).
+  reasoning?: { effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'default' };
   tools?: OpenAITool[];
   tool_choice?:
     | "none"

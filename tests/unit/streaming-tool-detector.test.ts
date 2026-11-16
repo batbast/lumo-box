@@ -795,3 +795,91 @@ describe("fence opener gating", () => {
     expect(allText).toContain("more");
   });
 });
+
+describe("tool whose single argument is a nested array", () => {
+  // Live failure (lumo-max, unprefixed client tool): it echoed the batch
+  // schema verbatim ({"name","intent","tool_calls"}) instead of wrapping the
+  // args in "arguments". The call was rejected as "missing arguments", so the
+  // client re-sent the prompt and the turn stalled in a loop.
+  const blob =
+    '```json\n' +
+    '{"name":"batch","intent":"deep-read scripts",' +
+    '"tool_calls":[{"tool":"read","intent":"read bwrap","file_path":"jcode/jcode-bwrap.sh"},' +
+    '{"tool":"read","intent":"read zone conf","file_path":"jcode/zone-conf.sh"}]}' +
+    "\n```";
+
+  it("executes it as one call with tool_calls and intent preserved", () => {
+    const detector = new StreamingToolDetector({ knownToolNames: ["batch", "read"] });
+    const { allText, allToolCalls } = processAll(detector, [blob]);
+    expect(allToolCalls).toHaveLength(1);
+    expect(allToolCalls[0].name).toBe("batch");
+    expect(allToolCalls[0].arguments.tool_calls).toEqual([
+      { tool: "read", intent: "read bwrap", file_path: "jcode/jcode-bwrap.sh" },
+      { tool: "read", intent: "read zone conf", file_path: "jcode/zone-conf.sh" },
+    ]);
+    expect(allToolCalls[0].arguments.intent).toBe("deep-read scripts");
+    expect(allText).not.toContain("tool_calls");
+  });
+
+  it("detects the same shape as raw JSON with no fence", () => {
+    const detector = new StreamingToolDetector({ knownToolNames: ["batch", "read"] });
+    const { allToolCalls } = processAll(detector, [
+      '{"name":"batch","tool_calls":[{"tool":"read","file_path":"a.sh"}]}',
+    ]);
+    expect(allToolCalls).toEqual([
+      { name: "batch", arguments: { tool_calls: [{ tool: "read", file_path: "a.sh" }] } },
+    ]);
+  });
+
+  it("still leaves prose JSON that only looks close alone", () => {
+    const detector = new StreamingToolDetector({ knownToolNames: ["batch", "read"] });
+    const { allText, allToolCalls } = processAll(detector, [
+      'Example:\n```json\n{"name":"batch","tool_calls":"not-an-array"}\n```\nDone.',
+    ]);
+    expect(allToolCalls).toHaveLength(0);
+    expect(allText).toContain("tool_calls");
+    expect(allText).toContain("Done.");
+  });
+
+  it("recovers a flattened call for an unprefixed declared tool", () => {
+    // customTools.prefix "" and model-copied tool schemas both land here:
+    // the call carries the tool's own parameters beside "name". Approved
+    // only because the keys fit the declared signature.
+    const detector = new StreamingToolDetector({
+      knownToolNames: ["bash", "read"],
+      toolSignatures: [
+        { name: "bash", required: ["command"], properties: ["command", "timeout"] },
+        { name: "read", required: ["file_path"], properties: ["file_path", "offset"] },
+      ],
+    });
+    const { allText, allToolCalls } = processAll(detector, [
+      '```json\n{"name":"bash","command":"ls -la"}\n```',
+    ]);
+    expect(allToolCalls).toEqual([{ name: "bash", arguments: { command: "ls -la" } }]);
+    expect(allText).not.toContain("ls -la");
+  });
+
+  it("leaves prose JSON that only mentions a tool name as text", () => {
+    // Keys do not fit bash's declared signature: not executed.
+    const detector = new StreamingToolDetector({
+      knownToolNames: ["bash"],
+      toolSignatures: [{ name: "bash", required: ["command"], properties: ["command"] }],
+    });
+    const { allText, allToolCalls } = processAll(detector, [
+      'Config:\n```json\n{"name":"bash","note":"prose"}\n```\nDone.',
+    ]);
+    expect(allToolCalls).toHaveLength(0);
+    expect(allText).toContain("prose");
+    expect(allText).toContain("Done.");
+  });
+
+  it("does not invent arguments for a name-only blob", () => {
+    const detector = new StreamingToolDetector({
+      knownToolNames: ["bash"],
+      toolSignatures: [{ name: "bash", required: ["command"], properties: ["command"] }],
+    });
+    const { allText, allToolCalls } = processAll(detector, ['```json\n{"name":"bash"}\n```']);
+    expect(allToolCalls).toHaveLength(0);
+    expect(allText).toContain("name");
+  });
+});

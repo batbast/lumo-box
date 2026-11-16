@@ -112,7 +112,17 @@ export async function readVault(
 
   try {
     const plaintext = decrypt(ciphertext, key);
-    const tokens = JSON.parse(plaintext.toString("utf8")) as StoredTokens;
+    let tokens: StoredTokens;
+    try {
+      tokens = JSON.parse(plaintext.toString("utf8")) as StoredTokens;
+    } catch {
+      // Half-written or schema-drifted vault: say what to do instead
+      // of exiting with a raw SyntaxError.
+      throw new Error(
+        `Vault ${vaultPath} is corrupted (invalid JSON).\n` +
+        'Run: lumo_box auth'
+      );
+    }
     logger.debug({ vaultPath }, "Tokens loaded from vault");
     return tokens;
   } catch (err) {

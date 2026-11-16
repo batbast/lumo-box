@@ -42,4 +42,17 @@ describe('toolsForChoice', () => {
     expect(toolsForChoice(tools, { mode: 'auto' })).toEqual(tools);
     expect(toolsForChoice(tools, { mode: 'required' })).toEqual(tools);
   });
+
+  it('accepts the flat Responses-API named shape', () => {
+    expect(parseToolChoice({ type: 'function', name: 'read_file' })).toEqual({
+      mode: 'named',
+      name: 'read_file',
+    });
+  });
+
+  it('falls back to all tools when the named tool is not declared', () => {
+    // Advertising zero tools while instructing the model to call the missing
+    // one made it write fake calls as prose (stall-like loop).
+    expect(toolsForChoice(tools, { mode: 'named', name: 'nope' })).toEqual(tools);
+  });
 });
