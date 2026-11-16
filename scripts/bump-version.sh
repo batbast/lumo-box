@@ -4,11 +4,10 @@
 # identifiable: /health, /metrics and the UI header show the running
 # version, and a stale process is obvious when the number is behind HEAD.
 #
-# Format follows the dev-track convention already used by semantic-release
-# on the dev branch: 1.1.0 -> 1.1.1-dev.1 -> 1.1.1-dev.2 ... The -dev.N
-# suffix is what src/app/updates.ts reads to decide the update track, so a
-# local build never looks like a released version. semantic-release
-# overwrites the version with the real release number at release time.
+# Flat semver, one patch bump per commit: 1.1.0 -> 1.1.1 -> 1.1.2 ...
+# semantic-release still owns the real release number (and the -dev.N
+# prereleases it publishes from the dev branch); it rewrites package.json
+# at release time, so local commits just keep the number moving forward.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,17 +16,13 @@ cd "$(dirname "$0")/.."
 node --input-type=module -e '
 import { readFileSync, writeFileSync } from "fs";
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
-const m = /^(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?$/.exec(pkg.version);
+const m = /^(\d+)\.(\d+)\.(\d+)/.exec(pkg.version);
 if (!m) {
   console.error(`bump-version: unexpected version "${pkg.version}"`);
   process.exit(1);
 }
-let [, major, minor, patch, pre] = m;
-if (pre === undefined) {
-  patch = String(Number(patch) + 1);
-  pre = "0";
-}
-pkg.version = `${major}.${minor}.${patch}-dev.${Number(pre) + 1}`;
+const [, major, minor, patch] = m;
+pkg.version = `${major}.${minor}.${Number(patch) + 1}`;
 writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
 console.log(`bump-version: ${pkg.version}`);
 '
