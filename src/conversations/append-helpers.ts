@@ -38,13 +38,14 @@ export function effectiveSaveTitle(turns: Turn[], title?: string): string {
   return title?.trim().substring(0, 100) || generateAutoTitle(turns);
 }
 
-/** semanticId from a provided id (tool messages) or a role+content hash. */
+/** semanticId from a provided id (tool messages) or a role+content+images hash. */
 export function semanticIdFor(
   role: Role,
   content: string | undefined,
   providedId?: string,
+  images?: MessageForStore["images"],
 ): string {
-  return providedId ?? hashMessage(role, content ?? "").slice(0, 16);
+  return providedId ?? hashMessage(role, content ?? "", images).slice(0, 16);
 }
 
 /** Parent of a new message: the last stored message, if any. */
