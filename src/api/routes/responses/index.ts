@@ -4,6 +4,7 @@ import { logger } from "../../../app/logger.js";
 import { handleRequest } from "./request-handlers.js";
 import { convertOpenAIResponseMessages } from "../../message-converter.js";
 import { flattenAndTrackClientTools } from "../../tools/call-id.js";
+import { validateReservedToolNames } from "../shared.js";
 import {
   ImageInputError,
   resolveRemoteImageUrls,
@@ -116,6 +117,13 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
       }
 
       // ===== STEP 3: Convert input to turns =====
+      // Reject custom tools whose wire name collides with a native Lumo tool
+      // before any side effects (image downloads, persistence).
+      const reservedToolNameError = validateReservedToolNames(request.tools);
+      if (reservedToolNameError) {
+        return sendInvalidRequest(res, reservedToolNameError, "tools", "reserved_tool_name");
+      }
+
       // Handles normal messages, function_call, and function_call_output items
       // (remote image URLs are downloaded first, when allowed).
       let turns: Awaited<ReturnType<typeof convertOpenAIResponseMessages>>;

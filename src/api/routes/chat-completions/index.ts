@@ -44,6 +44,7 @@ import {
   nowEpoch,
   runCompletionAndPersist,
   mapClientToolCalls,
+  validateReservedToolNames,
 } from "../shared.js";
 import {
   resolveRouteConversation,
@@ -138,6 +139,13 @@ export function createChatCompletionsRouter(
       }
 
       request.messages = flattenAndTrackClientTools(request.messages);
+
+      // Reject custom tools whose wire name collides with a native Lumo tool
+      // before any side effects (image downloads, persistence).
+      const reservedToolNameError = validateReservedToolNames(request.tools);
+      if (reservedToolNameError) {
+        return sendInvalidRequest(res, reservedToolNameError, "tools", "reserved_tool_name");
+      }
 
       // Get the last user message
       const lastUserMessage = [...request.messages]

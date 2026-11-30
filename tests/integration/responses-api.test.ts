@@ -5,13 +5,24 @@
  * formatting without hitting any real API.
  */
 
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  afterEach,
+  vi,
+} from "vitest";
 import {
   createTestServer,
   parseSSEEvents,
   type TestServer,
 } from "../helpers/test-server.js";
-import { getCustomToolsConfig, getReasoningConfig } from "../../src/app/config.js";
+import {
+  getCustomToolsConfig,
+  getReasoningConfig,
+} from "../../src/app/config.js";
 
 /** POST /v1/responses with JSON body, returning the raw Response. */
 function postResponses(
@@ -30,8 +41,9 @@ const REASONING_TEXT = REASONING_CHUNKS.join("");
 const RESPONSE_TEXT = "Visible answer.";
 
 function mockReasoningCompletion(ts: TestServer) {
-  return vi.spyOn(ts.deps.lumoClient, "chatWithHistory").mockImplementation(
-    async (_turns, onChunk, options = {}) => {
+  return vi
+    .spyOn(ts.deps.lumoClient, "chatWithHistory")
+    .mockImplementation(async (_turns, onChunk, options = {}) => {
       if (options.enableReasoning) {
         for (const chunk of REASONING_CHUNKS) options.onReasoning?.(chunk);
       }
@@ -41,8 +53,7 @@ function mockReasoningCompletion(ts: TestServer) {
         message: { content: RESPONSE_TEXT },
         reasoning: options.enableReasoning ? REASONING_TEXT : undefined,
       };
-    },
-  );
+    });
 }
 
 describe("/v1/responses", () => {
@@ -212,89 +223,113 @@ describe("/v1/responses", () => {
       expect(body.tools).toHaveLength(1);
     });
 
-    it('includes surfaced reasoning as a completed output item', async () => {
-      Object.assign(getReasoningConfig(), { default: 'none', surfaceThinking: true });
+    it("includes surfaced reasoning as a completed output item", async () => {
+      Object.assign(getReasoningConfig(), {
+        default: "none",
+        surfaceThinking: true,
+      });
       const chat = mockReasoningCompletion(ts);
 
       const res = await postResponses(ts, {
-        input: 'Think first',
+        input: "Think first",
         stream: false,
-        reasoning: { effort: 'high' },
+        reasoning: { effort: "high" },
       });
 
       expect(res.status).toBe(200);
       const body = await res.json();
-      const reasoningItem = body.output.find((item: any) => item.type === 'reasoning');
+      const reasoningItem = body.output.find(
+        (item: any) => item.type === "reasoning",
+      );
 
       expect(chat).toHaveBeenCalledOnce();
       expect(chat.mock.calls[0][2]?.enableReasoning).toBe(true);
-      expect(body.reasoning).toEqual({ effort: 'high', summary: null });
+      expect(body.reasoning).toEqual({ effort: "high", summary: null });
       expect(reasoningItem).toMatchObject({
-        type: 'reasoning',
-        status: 'completed',
+        type: "reasoning",
+        status: "completed",
         summary: [],
-        content: [{ type: 'reasoning_text', text: REASONING_TEXT }],
+        content: [{ type: "reasoning_text", text: REASONING_TEXT }],
       });
     });
 
-    it('does not expose reasoning output when surfaceThinking is disabled', async () => {
-      Object.assign(getReasoningConfig(), { default: 'none', surfaceThinking: false });
+    it("does not expose reasoning output when surfaceThinking is disabled", async () => {
+      Object.assign(getReasoningConfig(), {
+        default: "none",
+        surfaceThinking: false,
+      });
       mockReasoningCompletion(ts);
 
       const res = await postResponses(ts, {
-        input: 'Think privately',
+        input: "Think privately",
         stream: false,
-        reasoning: { effort: 'high' },
+        reasoning: { effort: "high" },
       });
 
       const body = await res.json();
-      expect(body.reasoning.effort).toBe('high');
-      expect(body.output.some((item: any) => item.type === 'reasoning')).toBe(false);
+      expect(body.reasoning.effort).toBe("high");
+      expect(body.output.some((item: any) => item.type === "reasoning")).toBe(
+        false,
+      );
     });
 
-    it('reports high when the server default enables reasoning', async () => {
-      Object.assign(getReasoningConfig(), { default: 'high', surfaceThinking: true });
+    it("reports high when the server default enables reasoning", async () => {
+      Object.assign(getReasoningConfig(), {
+        default: "high",
+        surfaceThinking: true,
+      });
       const chat = mockReasoningCompletion(ts);
 
-      const res = await postResponses(ts, { input: 'Use the default', stream: false });
+      const res = await postResponses(ts, {
+        input: "Use the default",
+        stream: false,
+      });
 
       const body = await res.json();
       expect(chat.mock.calls[0][2]?.enableReasoning).toBe(true);
-      expect(body.reasoning.effort).toBe('high');
+      expect(body.reasoning.effort).toBe("high");
     });
 
-    it.each(['low', 'medium', 'high'] as const)(
-      'reports the effective high effort when %s is requested',
+    it.each(["low", "medium", "high"] as const)(
+      "reports the effective high effort when %s is requested",
       async (effort) => {
-        Object.assign(getReasoningConfig(), { default: 'none', surfaceThinking: false });
+        Object.assign(getReasoningConfig(), {
+          default: "none",
+          surfaceThinking: false,
+        });
         const chat = mockReasoningCompletion(ts);
 
         const res = await postResponses(ts, {
-          input: 'Think',
+          input: "Think",
           stream: false,
           reasoning: { effort },
         });
 
         const body = await res.json();
         expect(chat.mock.calls[0][2]?.enableReasoning).toBe(true);
-        expect(body.reasoning.effort).toBe('high');
+        expect(body.reasoning.effort).toBe("high");
       },
     );
 
-    it('honors explicit none even when the server default enables reasoning', async () => {
-      Object.assign(getReasoningConfig(), { default: 'high', surfaceThinking: true });
+    it("honors explicit none even when the server default enables reasoning", async () => {
+      Object.assign(getReasoningConfig(), {
+        default: "high",
+        surfaceThinking: true,
+      });
       const chat = mockReasoningCompletion(ts);
 
       const res = await postResponses(ts, {
-        input: 'Do not reason',
+        input: "Do not reason",
         stream: false,
-        reasoning: { effort: 'none' },
+        reasoning: { effort: "none" },
       });
 
       const body = await res.json();
       expect(chat.mock.calls[0][2]?.enableReasoning).toBe(false);
-      expect(body.reasoning.effort).toBe('none');
-      expect(body.output.some((item: any) => item.type === 'reasoning')).toBe(false);
+      expect(body.reasoning.effort).toBe("none");
+      expect(body.output.some((item: any) => item.type === "reasoning")).toBe(
+        false,
+      );
     });
   });
 
@@ -353,87 +388,120 @@ describe("/v1/responses", () => {
       expect((doneEvent!.data as any).text.length).toBeGreaterThan(0);
     });
 
-    it('streams a consistent reasoning lifecycle', async () => {
-      Object.assign(getReasoningConfig(), { default: 'none', surfaceThinking: true });
+    it("streams a consistent reasoning lifecycle", async () => {
+      Object.assign(getReasoningConfig(), {
+        default: "none",
+        surfaceThinking: true,
+      });
       mockReasoningCompletion(ts);
 
       const res = await postResponses(ts, {
-        input: 'Think first',
+        input: "Think first",
         stream: true,
-        reasoning: { effort: 'high' },
+        reasoning: { effort: "high" },
       });
 
-      const events = parseSSEEvents(await res.text()).map((event) => event.data as any);
-      const reasoningEvents = events.filter((event) =>
-        event?.type?.startsWith('response.reasoning_text')
-        || event?.item?.type === 'reasoning'
-        || event?.part?.type === 'reasoning_text',
+      const events = parseSSEEvents(await res.text()).map(
+        (event) => event.data as any,
+      );
+      const reasoningEvents = events.filter(
+        (event) =>
+          event?.type?.startsWith("response.reasoning_text") ||
+          event?.item?.type === "reasoning" ||
+          event?.part?.type === "reasoning_text",
       );
 
       expect(reasoningEvents.map((event) => event.type)).toEqual([
-        'response.output_item.added',
-        'response.content_part.added',
-        'response.reasoning_text.delta',
-        'response.reasoning_text.delta',
-        'response.reasoning_text.done',
-        'response.content_part.done',
-        'response.output_item.done',
+        "response.output_item.added",
+        "response.content_part.added",
+        "response.reasoning_text.delta",
+        "response.reasoning_text.delta",
+        "response.reasoning_text.done",
+        "response.content_part.done",
+        "response.output_item.done",
       ]);
 
       const reasoningItemId = reasoningEvents[0].item.id;
-      expect(reasoningEvents.map((event) => event.item_id ?? event.item.id))
-        .toEqual(Array(reasoningEvents.length).fill(reasoningItemId));
-      expect(reasoningEvents.every((event) => event.output_index === 0)).toBe(true);
+      expect(
+        reasoningEvents.map((event) => event.item_id ?? event.item.id),
+      ).toEqual(Array(reasoningEvents.length).fill(reasoningItemId));
+      expect(reasoningEvents.every((event) => event.output_index === 0)).toBe(
+        true,
+      );
 
-      const contentEvents = reasoningEvents.filter((event) => 'content_index' in event);
-      expect(contentEvents.every((event) => event.content_index === 0)).toBe(true);
+      const contentEvents = reasoningEvents.filter(
+        (event) => "content_index" in event,
+      );
+      expect(contentEvents.every((event) => event.content_index === 0)).toBe(
+        true,
+      );
 
       const deltas = reasoningEvents
-        .filter((event) => event.type === 'response.reasoning_text.delta')
+        .filter((event) => event.type === "response.reasoning_text.delta")
         .map((event) => event.delta);
-      expect(deltas.join('')).toBe(REASONING_TEXT);
+      expect(deltas.join("")).toBe(REASONING_TEXT);
 
       const textDone = reasoningEvents.find(
-        (event) => event.type === 'response.reasoning_text.done',
+        (event) => event.type === "response.reasoning_text.done",
       );
       const partDone = reasoningEvents.find(
-        (event) => event.type === 'response.content_part.done',
+        (event) => event.type === "response.content_part.done",
       );
       const itemDone = reasoningEvents.find(
-        (event) => event.type === 'response.output_item.done',
+        (event) => event.type === "response.output_item.done",
       );
       expect(textDone.text).toBe(REASONING_TEXT);
       expect(partDone.part.text).toBe(REASONING_TEXT);
       expect(itemDone.item.content[0].text).toBe(REASONING_TEXT);
 
-      expect(events.map((event) => event.sequence_number))
-        .toEqual(events.map((_, index) => index));
-
-      const completed = events.find((event) => event.type === 'response.completed');
-      const completedReasoning = completed.response.output.find(
-        (item: any) => item.type === 'reasoning',
+      expect(events.map((event) => event.sequence_number)).toEqual(
+        events.map((_, index) => index),
       );
-      expect(completed.response.reasoning.effort).toBe('high');
+
+      const completed = events.find(
+        (event) => event.type === "response.completed",
+      );
+      const completedReasoning = completed.response.output.find(
+        (item: any) => item.type === "reasoning",
+      );
+      expect(completed.response.reasoning.effort).toBe("high");
       expect(completedReasoning).toEqual(itemDone.item);
     });
 
-    it('does not emit reasoning events when surfaceThinking is disabled', async () => {
-      Object.assign(getReasoningConfig(), { default: 'none', surfaceThinking: false });
+    it("does not emit reasoning events when surfaceThinking is disabled", async () => {
+      Object.assign(getReasoningConfig(), {
+        default: "none",
+        surfaceThinking: false,
+      });
       mockReasoningCompletion(ts);
 
       const res = await postResponses(ts, {
-        input: 'Think privately',
+        input: "Think privately",
         stream: true,
-        reasoning: { effort: 'high' },
+        reasoning: { effort: "high" },
       });
 
-      const events = parseSSEEvents(await res.text()).map((event) => event.data as any);
-      expect(events.some((event) => event.type?.startsWith('response.reasoning_text'))).toBe(false);
-      expect(events.some((event) => event.item?.type === 'reasoning')).toBe(false);
+      const events = parseSSEEvents(await res.text()).map(
+        (event) => event.data as any,
+      );
+      expect(
+        events.some((event) =>
+          event.type?.startsWith("response.reasoning_text"),
+        ),
+      ).toBe(false);
+      expect(events.some((event) => event.item?.type === "reasoning")).toBe(
+        false,
+      );
 
-      const completed = events.find((event) => event.type === 'response.completed');
-      expect(completed.response.reasoning.effort).toBe('high');
-      expect(completed.response.output.some((item: any) => item.type === 'reasoning')).toBe(false);
+      const completed = events.find(
+        (event) => event.type === "response.completed",
+      );
+      expect(completed.response.reasoning.effort).toBe("high");
+      expect(
+        completed.response.output.some(
+          (item: any) => item.type === "reasoning",
+        ),
+      ).toBe(false);
     });
   });
 
@@ -525,77 +593,203 @@ describe("/v1/responses", () => {
     });
   });
 
-  describe('structured output (text.format)', () => {
+  describe("reserved tool name validation", () => {
+    let ts: TestServer;
+
+    beforeAll(async () => {
+      ts = await createTestServer("success");
+      (getCustomToolsConfig() as any).enabled = true;
+    });
+    afterAll(async () => {
+      (getCustomToolsConfig() as any).enabled = false;
+      (getCustomToolsConfig() as any).prefix = "user:";
+      await ts.close();
+    });
+
+    it("rejects a nested-shape tool named after a reserved native tool (no prefix)", async () => {
+      (getCustomToolsConfig() as any).prefix = "";
+      const res = await postResponses(ts, {
+        input: "Hello",
+        stream: false,
+        tools: [
+          {
+            type: "function",
+            function: { name: "web_search", parameters: {} },
+          },
+        ],
+      });
+
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error.type).toBe("invalid_request_error");
+      expect(body.error.param).toBe("tools");
+      expect(body.error.code).toBe("reserved_tool_name");
+      expect(body.error.message).toContain(
+        "Set a non-empty customTools.prefix",
+      );
+    });
+
+    it("rejects a flat-shape (Home Assistant) tool named after a reserved native tool", async () => {
+      (getCustomToolsConfig() as any).prefix = "";
+      const res = await postResponses(ts, {
+        input: "Hello",
+        stream: false,
+        tools: [{ type: "function", name: "proton_info", parameters: {} }],
+      });
+
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error.code).toBe("reserved_tool_name");
+    });
+
+    it("allows a raw name matching a reserved tool once a non-empty prefix is configured", async () => {
+      (getCustomToolsConfig() as any).prefix = "user:";
+      const res = await postResponses(ts, {
+        input: "Hello",
+        stream: false,
+        tools: [
+          {
+            type: "function",
+            function: { name: "web_search", parameters: {} },
+          },
+        ],
+      });
+
+      expect(res.status).toBe(200);
+    });
+
+    it("rejects when prefix concatenation reconstructs a reserved name", async () => {
+      (getCustomToolsConfig() as any).prefix = "web_";
+      const res = await postResponses(ts, {
+        input: "Hello",
+        stream: false,
+        tools: [
+          { type: "function", function: { name: "search", parameters: {} } },
+        ],
+      });
+
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error.code).toBe("reserved_tool_name");
+      // A non-empty prefix is already configured here, so the suggestion to set one is pointless.
+      expect(body.error.message).not.toContain(
+        "Set a non-empty customTools.prefix",
+      );
+    });
+
+    it("allows a non-colliding custom tool name", async () => {
+      (getCustomToolsConfig() as any).prefix = "user:";
+      const res = await postResponses(ts, {
+        input: "Hello",
+        stream: false,
+        tools: [
+          {
+            type: "function",
+            function: { name: "get_weather_details", parameters: {} },
+          },
+        ],
+      });
+
+      expect(res.status).toBe(200);
+    });
+
+    it("does not reject reserved names when custom tools are disabled", async () => {
+      (getCustomToolsConfig() as any).enabled = false;
+      (getCustomToolsConfig() as any).prefix = "";
+      try {
+        const res = await postResponses(ts, {
+          input: "Hello",
+          stream: false,
+          tools: [
+            {
+              type: "function",
+              function: { name: "web_search", parameters: {} },
+            },
+          ],
+        });
+
+        expect(res.status).toBe(200);
+      } finally {
+        (getCustomToolsConfig() as any).enabled = true;
+      }
+    });
+  });
+
+  describe("structured output (text.format)", () => {
     const FENCED = '```json\n{"answer":42}\n```';
 
     function mockFencedJson(ts: TestServer) {
-      return vi.spyOn(ts.deps.lumoClient, 'chatWithHistory').mockImplementation(
-        async (_turns, onChunk) => {
+      return vi
+        .spyOn(ts.deps.lumoClient, "chatWithHistory")
+        .mockImplementation(async (_turns, onChunk) => {
           onChunk?.(FENCED);
           return { message: { content: FENCED } };
-        },
-      );
+        });
     }
 
-    it('rejects an unsupported text.format type with 400', async () => {
-      const ts = await createTestServer('success');
+    it("rejects an unsupported text.format type with 400", async () => {
+      const ts = await createTestServer("success");
       try {
         const res = await postResponses(ts, {
-          model: 'lumo',
-          input: 'Give me JSON',
-          text: { format: { type: 'xml' } },
+          model: "lumo",
+          input: "Give me JSON",
+          text: { format: { type: "xml" } },
         });
         expect(res.status).toBe(400);
         const body = await res.json();
-        expect(body.error.code).toBe('invalid_response_format');
-        expect(body.error.param).toBe('text.format');
+        expect(body.error.code).toBe("invalid_response_format");
+        expect(body.error.param).toBe("text.format");
       } finally {
         await ts.close();
       }
     });
 
-    it('strips the code fence and echoes text.format (non-streaming)', async () => {
-      const ts = await createTestServer('success');
+    it("strips the code fence and echoes text.format (non-streaming)", async () => {
+      const ts = await createTestServer("success");
       try {
         const chat = mockFencedJson(ts);
         const res = await postResponses(ts, {
-          model: 'lumo',
-          input: 'Give me JSON',
-          text: { format: { type: 'json_object' } },
+          model: "lumo",
+          input: "Give me JSON",
+          text: { format: { type: "json_object" } },
         });
         expect(res.status).toBe(200);
         const body = await res.json();
-        const message = body.output.find((item: any) => item.type === 'message');
+        const message = body.output.find(
+          (item: any) => item.type === "message",
+        );
         expect(message.content[0].text).toBe('{"answer":42}');
-        expect(body.text.format).toEqual({ type: 'json_object' });
+        expect(body.text.format).toEqual({ type: "json_object" });
         // The schema instruction reaches Lumo, not the persisted history.
-        const instructions = chat.mock.calls[0][2]?.instructions ?? '';
-        expect(instructions).toContain('Respond ONLY with valid JSON');
+        const instructions = chat.mock.calls[0][2]?.instructions ?? "";
+        expect(instructions).toContain("Respond ONLY with valid JSON");
       } finally {
         await ts.close();
       }
     });
 
-    it('does not stream the raw code fence (streaming)', async () => {
-      const ts = await createTestServer('success');
+    it("does not stream the raw code fence (streaming)", async () => {
+      const ts = await createTestServer("success");
       try {
         mockFencedJson(ts);
         const res = await postResponses(ts, {
-          model: 'lumo',
-          input: 'Give me JSON',
+          model: "lumo",
+          input: "Give me JSON",
           stream: true,
-          text: { format: { type: 'json_object' } },
+          text: { format: { type: "json_object" } },
         });
         expect(res.status).toBe(200);
         const events = parseSSEEvents(await res.text());
         const deltas = events
-          .filter((e) => (e.data as any)?.type === 'response.output_text.delta')
+          .filter((e) => (e.data as any)?.type === "response.output_text.delta")
           .map((e) => (e.data as any).delta);
-        expect(deltas.join('')).toBe('{"answer":42}');
-        expect(deltas.join('')).not.toContain('```');
-        const completed = events.find((e) => (e.data as any)?.type === 'response.completed');
+        expect(deltas.join("")).toBe('{"answer":42}');
+        expect(deltas.join("")).not.toContain("```");
+        const completed = events.find(
+          (e) => (e.data as any)?.type === "response.completed",
+        );
         const message = (completed!.data as any).response.output.find(
-          (item: any) => item.type === 'message',
+          (item: any) => item.type === "message",
         );
         expect(message.content[0].text).toBe('{"answer":42}');
       } finally {

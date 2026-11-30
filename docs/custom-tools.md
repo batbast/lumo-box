@@ -246,7 +246,7 @@ Lumo has built-in tools executed server-side by Proton:
 | `stock`          | Stock prices                                |
 | `cryptocurrency` | Cryptocurrency prices                       |
 
-Image tools (`generate_image`, `describe_image`, `edit_image`) exist and are controlled by `server.enableImageTools` (on by default) — see [docs/images.md](images.md).
+Image tools (`generate_image`, `describe_image`, `edit_image`) exist and are controlled by `server.enableImageTools` (on by default) - see [docs/images.md](images.md). All of the table above plus the image tool names are **reserved for custom tools**: a custom tool whose wire name (after `customTools.prefix`) collides with a native one is rejected with HTTP 400 (`reserved_tool_name`), since lumo-tamer could not tell a native SSE tool call from the client's own tool of the same name.
 
 Web search ships ON for the API (`server.enableWebSearch: true`) and stays OFF for the CLI — turn it off if Lumo should not hit the open web:
 
