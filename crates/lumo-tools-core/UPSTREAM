@@ -1,0 +1,10 @@
+lumo-tools-core synced from ProtonLumo/lumo-desktop (src-tauri/src/tools/) - DO NOT EDIT MANUALLY
+
+Repository: https://github.com/ProtonLumo/lumo-desktop
+Branch: 8009991dd07446206fbd65e101406c4b9d1a22b7
+Commit: 8009991dd07446206fbd65e101406c4b9d1a22b7 (2026-12-04)
+License: GPL-3.0 (same as lumo-box)
+
+Verified upstream extraction. Allowed local modifications are listed in
+UPSTREAM.md (test strip, import rewrites, seam patches in patches/).
+Refresh: bash scripts/upstream/sync-tools-core.sh <ref>

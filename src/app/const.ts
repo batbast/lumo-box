@@ -13,10 +13,9 @@
  */
 
 export const APP = {
-  NAME: "lumo-tamer",
-  CONTAINER_NAME: "lumo-tamer",
-  BROWSER_CONTAINER_NAME: "lumo-tamer-browser",
-  GITHUB_REPO: "banter240/lumo-tamer",
+  NAME: "lumo-box",
+  CONTAINER_NAME: "lumo-box",
+  GITHUB_REPO: "banter240/lumo-box",
   GHCR_REGISTRY: "ghcr.io",
 } as const;
 
@@ -24,24 +23,26 @@ export const APP_GITHUB_URL = `https://github.com/${APP.GITHUB_REPO}`;
 
 /** Compose-published ports. YAML `server.port` is the runtime listen port. */
 export const PORTS = {
-  TAMER: 3003,
-  NOVNC: 3001,
-  CDP: 9222,
+  BOX: 3003,
 } as const;
 
-export const CDP = {
-  DESKTOP: `http://localhost:${PORTS.CDP}`,
-  DOCKER: `http://browser:${PORTS.CDP}`,
-} as const;
 
-/** Prompt-token estimate (Proton does not report prompt_tokens). */
+/** Prompt token estimate — fallback only (real prompt_tokens pass through
+ * when Proton's usage chunk reports them). */
 export const TOKEN_ESTIMATE = {
   /** Naive ASCII-ish guess. */
   NAIVE_BYTES_PER_TOKEN: 4,
-  /** Calibrated auto vs naive, measured against Lumo/compaction behavior.
-   * Factor 1.0 in Settings means this (old calibration was 1.45; the
-   * re-baseline folds the 0.3 the user ran into it: 1.45 x 0.3 = 0.435). */
-  AUTO_CALIBRATION: 0.435,
+  /** Fallback calibration for the byte-based estimate, used only when a
+   * usage chunk carries no prompt_tokens. Derived from Proton's real count
+   * on 2026-12-03: an estimated 143.8k-token request was rejected with
+   * "at least 262145 input tokens" — factor 1.82. Cause: with U2L on,
+   * turns travel as base64 ciphertext (4/3 byte inflation and ~2-3 bytes
+   * per base64 token), plus tool schemas/instructions the client-side
+   * self-count never sees. 0.435 x 1.82 = 0.79 (bytes/token 4/0.79 = 5.06).
+   * Single-datapoint derivation; the primary signal is now the real
+   * prompt_tokens Proton sends per request ("prompt token calibration
+   * sample" log lines). */
+  AUTO_CALIBRATION: 0.79,
 } as const;
 
 export const AUTH = {
@@ -68,7 +69,7 @@ export const AUTH = {
 
 export const DOCKER_UPDATE = {
   API_PREFIX: "/v1.41",
-  HELPER_NAME: "lumo-tamer-updater",
+  HELPER_NAME: "lumo-box-updater",
   REQUEST_TIMEOUT_MS: 120_000,
   STOP_TIMEOUT_SEC: 15,
   STABLE_TAG: "latest",
@@ -92,8 +93,12 @@ export const UPDATES = {
 export const ENUMS = {
   LOG_LEVELS: ["trace", "debug", "info", "warn", "error", "fatal"],
   LOG_TARGETS: ["stdout", "file"],
-  INJECT_INTO: ["first", "last"],
-  AUTH_METHODS: ["login", "browser", "login-captcha", "session-fork"],
+  // "system" is native-mode's option (the official clients prepend a
+  // genuine system message; the wire accepts role:"system" natively).
+  // Legacy should stick to first/last (its protocol relies on user-turn
+  // visibility).
+  INJECT_INTO: ["first", "last", "system"],
+  AUTH_METHODS: ["login", "login-captcha", "session-fork"],
   MOCK_SCENARIOS: [
     "success",
     "error",
@@ -102,6 +107,9 @@ export const ENUMS = {
     "toolCall",
     "misroutedToolCall",
     "imageInput",
+    "nativeClientToolCall",
+    "skillToolCall",
+    "mixedClientSkillCall",
     "historyToolEcho",
     "weeklyLimit",
     "cycle",
@@ -114,8 +122,8 @@ export const ENUMS = {
 export const MODELS = {
   /** Stable fake epoch: clients sort by it, we never change it. */
   CREATED_EPOCH: 1700000000,
-  CONTEXT_WINDOW: 131072,
-  MAX_OUTPUT_TOKENS: 13107,
+  CONTEXT_WINDOW: 262144,
+  MAX_OUTPUT_TOKENS: 26214,
 } as const;
 
 /** Conversation dirty-sync cadence (not YAML-configurable). */

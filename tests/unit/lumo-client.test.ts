@@ -81,7 +81,7 @@ describe("LumoClient (Lumo 2.0 chat/completions)", () => {
     });
   });
 
-  it("streams a generated image as markdown and persists only the marker", async () => {
+  it("streams a generated image as a file reference by default and persists only the marker", async () => {
     const png = "iVBORw0KGgoAAAA";
     const { client } = makeClient(() => [
       cc({ content: "Voici :" }),
@@ -92,9 +92,10 @@ describe("LumoClient (Lumo 2.0 chat/completions)", () => {
       [{ role: Role.User, content: "draw" }],
       (c) => chunks.push(c),
     );
-    expect(chunks.join("")).toContain(
-      `![lumo:img-1](data:image/png;base64,${png})`,
-    );
+    const streamed = chunks.join("");
+    expect(streamed).toContain("![lumo:img-1](file://");
+    expect(streamed).toContain("/lumo-box-images/");
+    expect(streamed).not.toContain(png);
     expect(res.message.content).toContain(
       '<lumo-image id="img-1" source="assistant" />',
     );
@@ -125,7 +126,32 @@ describe("LumoClient (Lumo 2.0 chat/completions)", () => {
     expect(res.message.content).toContain("done");
   });
 
-  it("captures usage (tier category + serving model)", async () => {
+  it("keeps Proton's real prompt_tokens; estimate only fills the gap", async () => {
+    let sentBody: unknown;
+    const { client } = makeClient((opts) => {
+      sentBody = opts.data;
+      return [
+        cc({ content: "x" }),
+        {
+          object: "CompletionChunk",
+          model: "lumo-max",
+          choices: [],
+          usage: {
+            completion_tokens: 2,
+            prompt_tokens: 12345,
+            total_tokens: 12347,
+          },
+        },
+      ];
+    });
+    const res = await client.chatWithHistory([
+      { role: Role.User, content: "hi" },
+    ]);
+    expect(res.usage?.prompt_tokens).toBe(12345);
+    expect(res.usage?.total_tokens).toBe(12347);
+  });
+
+  it("falls back to the byte estimate when the chunk carries no prompt_tokens", async () => {
     let sentBody: unknown;
     const { client } = makeClient((opts) => {
       sentBody = opts.data;
@@ -152,6 +178,161 @@ describe("LumoClient (Lumo 2.0 chat/completions)", () => {
         getServerConfig().promptTokenEstimation,
         getServerConfig().promptTokenEstimationFactor ?? 1.0,
       ),
+    });
+  });
+
+  // Design note: the mock pipeline (src/mock/mock-api.ts + translateToV2)
+  // never emits a "usage" SSE chunk; per the usage contract
+  // (toOpenAIChatUsage: "omits usage when Proton sent none") the route then
+  // legitimately omits `usage` from the response. The real-prompt_tokens
+  // passthrough is covered by tests/unit/shared.test.ts against the real
+  // wire shape — live verification of usage REQUIRES a real Proton session,
+  // no mock scenario can show it. Don't chase this ghost:
+  // mock ⇒ no usage, real ⇒ real usage.
+  it("carries no usage when the stream sends no usage chunk (mock behavior)", async () => {
+    const { client } = makeClient(() => [cc({ content: "Done read" })]);
+    const res = await client.chatWithHistory([
+      { role: Role.User, content: "hi" },
+    ]);
+    expect(res.message.content).toBe("Done read");
+    expect(res.usage).toBeUndefined();
+  });
+
+  describe("output-cap guard (16384 completion-token per-turn server cap)", () => {
+    // Wire shape observed in production (slot-3023, 2026-12-12): the
+    // server ends a generation at exactly 16384 completion_tokens with
+    // reasoning_tokens >= 16331 and 0-162 chars of visible reply.
+    // The cap counts ALL output of the turn — reasoning, visible text
+    // and tool-call arguments.
+    const capUsage = {
+      object: "CompletionChunk",
+      model: "lumo-max",
+      choices: [{ index: 0, delta: {} }],
+      usage: {
+        completion_tokens: 16384,
+        prompt_tokens: 57848,
+        total_tokens: 74232,
+        prompt_tokens_details: { cached_tokens: 57408 },
+        completion_tokens_details: { reasoning_tokens: 16331 },
+        remaining_limits: { lite: 888, max: 657, images: 200 },
+        applied_limit_category: "max",
+      },
+      finish_reason: "stop",
+    };
+
+    it("marks an empty cap-hit reply as length and appends the corrective footer", async () => {
+      const { client } = makeClient(() => [
+        cc({ reasoning: "long thinking".repeat(100) }),
+        capUsage,
+      ]);
+      const res = await client.chatWithHistory([
+        { role: Role.User, content: "hi" },
+      ]);
+      expect(res.finishState).toBe("length");
+      expect(res.message.content).toContain("[System]");
+      expect(res.message.content).toContain("output budget");
+    });
+
+    it("blames the thinking block when reasoning dominated the budget", async () => {
+      const { client } = makeClient(() => [
+        cc({ reasoning: "long thinking".repeat(100) }),
+        capUsage,
+      ]);
+      const res = await client.chatWithHistory([
+        { role: Role.User, content: "hi" },
+      ]);
+      expect(res.message.content).toContain("thinking block");
+    });
+
+    it("gives the generic turn-too-long hint when reasoning did NOT dominate", async () => {
+      const { client } = makeClient(() => [
+        cc({ content: "a long-winded answer ".repeat(400) }),
+        {
+          ...capUsage,
+          usage: {
+            ...capUsage.usage,
+            completion_tokens_details: { reasoning_tokens: 200 },
+          },
+        },
+      ]);
+      const res = await client.chatWithHistory([
+        { role: Role.User, content: "hi" },
+      ]);
+      expect(res.finishState).toBe("length");
+      expect(res.message.content).toContain(
+        "hit the server's output-token cap",
+      );
+      expect(res.message.content).not.toContain("thinking block");
+    });
+
+    it("marks a partially streamed cap-hit reply the same way", async () => {
+      const { client } = makeClient(() => [
+        cc({ content: "partial answ" }),
+        capUsage,
+      ]);
+      const res = await client.chatWithHistory([
+        { role: Role.User, content: "hi" },
+      ]);
+      expect(res.finishState).toBe("length");
+      expect(res.message.content.startsWith("partial answ")).toBe(true);
+      expect(res.message.content).toContain("[System]");
+    });
+
+    it("streams the footer to onChunk so the agent sees it live", async () => {
+      const { client } = makeClient(() => [cc({ content: "" }), capUsage]);
+      const seen: string[] = [];
+      await client.chatWithHistory(
+        [{ role: Role.User, content: "hi" }],
+        (chunk) => seen.push(chunk),
+      );
+      const joined = seen.join("");
+      expect(joined).toContain("[System]");
+      expect(joined).toContain("output budget");
+    });
+
+    it("leaves sub-cap completions untouched (stop, no footer)", async () => {
+      const { client } = makeClient(() => [
+        cc({ content: "A normal answer." }),
+        {
+          ...capUsage,
+          usage: {
+            ...capUsage.usage,
+            completion_tokens: 9479,
+            completion_tokens_details: { reasoning_tokens: 9024 },
+          },
+        },
+      ]);
+      const res = await client.chatWithHistory([
+        { role: Role.User, content: "hi" },
+      ]);
+      expect(res.finishState).toBe("stop");
+      expect(res.message.content).toBe("A normal answer.");
+    });
+
+    it("does not rewrite a real context-length overflow (already length)", async () => {
+      const { client } = makeClient(() => [
+        cc({ content: "half an answer" }),
+        {
+          object: "CompletionChunk",
+          model: "lumo-max",
+          choices: [{ index: 0, delta: {} }],
+          finish_reason: null,
+        },
+        {
+          object: "CompletionChunk",
+          model: "lumo-max",
+          choices: [{ index: 0, delta: {} }],
+          error: {
+            message: "This model's maximum context length is 262144 tokens.",
+            code: "context_length_exceeded",
+          },
+        },
+      ]);
+      const res = await client.chatWithHistory([
+        { role: Role.User, content: "hi" },
+      ]);
+      expect(res.finishState).toBe("length");
+      expect(res.message.content).toBe("half an answer");
     });
   });
 
@@ -362,10 +543,18 @@ describe("LumoClient (Lumo 2.0 chat/completions)", () => {
       enableEncryption: false,
       coachAnnounceWithoutTool: true,
     };
+    // The hold window is a legacy-mode heuristic; restore it for this test.
+    const cfg = getServerConfig().customTools as any;
+    const prevMode = cfg.mode;
+    const prevHold = cfg.recovery.holdWindowChars;
+    cfg.mode = "legacy";
+    cfg.recovery.holdWindowChars = 2000;
     const emissions: string[] = [];
     await client.chatWithHistory([{ role: Role.User, content: "hi" }], (c) =>
       emissions.push(c),
     );
+    cfg.mode = prevMode;
+    cfg.recovery.holdWindowChars = prevHold;
     expect(emissions).toEqual(["Hello!"]);
   });
 

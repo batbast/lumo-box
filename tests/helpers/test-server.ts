@@ -18,7 +18,10 @@ import { LumoClient } from "../../src/lumo-client/index.js";
 import { createMockProtonApi } from "../../src/mock/mock-api.js";
 import { FallbackStore } from "../../src/conversations/fallback/store.js";
 import { MetricsService, setMetrics } from "../../src/app/metrics.js";
-import { setupMetricsMiddleware } from "../../src/api/middleware.js";
+import {
+  setupBoxHeadersMiddleware,
+  setupMetricsMiddleware,
+} from "../../src/api/middleware.js";
 import { createMetricsRouter } from "../../src/api/routes/metrics.js";
 import type { EndpointDependencies } from "../../src/api/types.js";
 import type { MockConfig } from "../../src/app/config.js";
@@ -29,6 +32,9 @@ type Scenario = MockConfig["scenario"];
 export interface TestServerOptions {
   /** Enable metrics collection and /metrics endpoint */
   metrics?: boolean;
+  /** Dependency overrides merged last (e.g. a skillRuntime for the
+   * server-executed skill loop). */
+  deps?: Partial<EndpointDependencies>;
 }
 
 export interface TestServer {
@@ -62,6 +68,7 @@ export async function createTestServer(
     lumoClient,
     conversationStore: store,
     syncInitialized: false,
+    ...options.deps,
   };
 
   // Set up metrics if requested
@@ -77,6 +84,9 @@ export async function createTestServer(
 
   const app = express();
   app.use(express.json());
+  // Same production gate order as LumoServer.setupMiddleware: header pins
+  // (audit F7) must cover the box-owned routes these tests exercise.
+  app.use(setupBoxHeadersMiddleware());
   // No auth middleware - tests focus on route logic
   if (metrics) {
     app.use(setupMetricsMiddleware(metrics));

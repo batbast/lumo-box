@@ -34,11 +34,12 @@ const SHARED_KEYS = [
   "commands",
   "pacing",
   "compaction",
+  "terse",
 ] as const;
 
 // Sections whose defaults live under `server:` in the YAML but validate at the
 // shared level (CLI inherits them). Lift in BOTH merge stages.
-const LIFTED_SECTIONS = ["pacing", "compaction"] as const;
+const LIFTED_SECTIONS = ["pacing", "compaction", "terse"] as const;
 
 const liftServerSections = (merged: Record<string, unknown>): void => {
   const serverSection = merged.server as Record<string, unknown> | undefined;
@@ -47,6 +48,41 @@ const liftServerSections = (merged: Record<string, unknown>): void => {
       (serverSection?.[key] as Record<string, unknown> | undefined) ?? {},
       (merged[key] as Record<string, unknown> | undefined) ?? {},
     );
+  }
+};
+
+/** Pre-rename migration: overrides under the legacy webapp.connectors path
+ * lift into the top-level connectors section (users keep their config.yaml). */
+const liftConnectorsSection = (merged: Record<string, unknown>): void => {
+  const webapp = merged.webapp as Record<string, unknown> | undefined;
+  const legacy = webapp?.connectors as Record<string, unknown> | undefined;
+  if (legacy) {
+    merged.connectors = mergeConfigLayers(
+      legacy,
+      (merged.connectors as Record<string, unknown> | undefined) ?? {},
+    );
+    delete (webapp as Record<string, unknown>).connectors;
+  }
+};
+
+/** Migrate legacy tool-policy spellings ("auto"→"auto_approve",
+ * "deny"→"disable") in the merged connectors section to the desktop
+ * vocabulary (ToolPolicy in connector_state.rs). Idempotent. */
+const migrateConnectorsPolicies = (merged: Record<string, unknown>): void => {
+  const connectors = merged.connectors as Record<string, unknown> | undefined;
+  if (!connectors) return;
+  for (const key of ["filesystem", "bash", "browser"] as const) {
+    const section = connectors[key] as Record<string, unknown> | undefined;
+    if (!section) continue;
+    for (const field of ["read", "write", "policy"] as const) {
+      const value = section[field];
+      if (typeof value === "string") {
+        const migrated = migrateLegacyPolicy(value);
+        if (migrated !== value) {
+          section[field] = migrated;
+        }
+      }
+    }
   }
 };
 
@@ -82,10 +118,32 @@ const customToolsModuleSchema = z.object({
   prompt: z.string().optional(),
 });
 
+// Per-mode instruction worlds: flat customTools.modules is the legacy world;
+// native requests read native.instructions.modules instead, so protocol text
+// never leaks between the modes.
+const customToolsInstructionsSchema = z.object({
+  modules: z.record(z.string(), customToolsModuleSchema).optional(),
+});
+
 const customToolsConfigSchema = z.object({
   enabled: z.boolean(),
   prefix: z.string(),
+  // legacy: tools are announced as prompt text and parsed back out of the
+  // reply. native: tools ride the request `tools` array as
+  // full function tools and the model answers with structured tool_calls
+  // (upstream clientTools support, WebClients chat-completions.ts).
+  mode: z.enum(["legacy", "native"]).default("native"),
   modules: z.record(z.string(), customToolsModuleSchema).optional(),
+  // Inject the code-mode discovery hint when the request carries a
+  // code-mode executor tool (OpenCode). Costs ~60 tokens only for those
+  // requests; false disables the hint entirely.
+  codeModeHint: z.boolean().optional().default(true),
+  legacy: z
+    .object({ instructions: customToolsInstructionsSchema.optional() })
+    .optional(),
+  native: z
+    .object({ instructions: customToolsInstructionsSchema.optional() })
+    .optional(),
   recovery: z.object({
     bounceDanglingColon: z.boolean(),
     bounceNarration: z.boolean(),
@@ -93,6 +151,13 @@ const customToolsConfigSchema = z.object({
     danglingColonMaxLength: z.number().int().positive(),
     danglingColonLastLineMaxLength: z.number().int().positive(),
     holdWindowChars: z.number().int().nonnegative(),
+    // Identical tool call rounds (name+structurally-equal args) at the tail of
+    // the history before the stuck-loop warning rides the non-persisted
+    // instruction channel; 0 disables. Results carry the verdict: a warning
+    // only fires when the repeated rounds' results are actionable (definitive
+    // empty-success, hard failure, or uniform success) — inconclusive results
+    // ("still running") are exempt by classification, not by tool-name regex.
+    repeatWarnThreshold: z.number().int().nonnegative().default(3),
   }),
   routing: z.object({
     nativeTools: z.enum(["auto", "always", "never"]),
@@ -106,14 +171,38 @@ const metricsConfigSchema = z.object({
   prefix: z.string(),
 });
 
-// Prompt token estimation: Proton doesn't report input tokens; we estimate
-// them so clients like OpenCode can make compaction decisions.
+// TLS termination (see src/api/tls-cert.ts): on = https on the box's own
+// port, making the proxied web app usable from remote devices (WebCrypto
+// secure-context requirement).
+const tlsConfigSchema = z.object({
+  // Legacy boolean from before the auto/on/off enum; coerced, not rejected.
+  enabled: z
+    .union([z.enum(["auto", "on", "off"]), z.boolean()])
+    .transform((v) => (typeof v === "boolean" ? (v ? "on" : "off") : v)),
+  /** Operator-provided PEM cert; empty = generate a self-signed one. */
+  certFile: z.string(),
+  /** Operator-provided PEM key; empty = generate alongside the cert. */
+  keyFile: z.string(),
+});
+
+// Prompt token estimation — fallback for usage chunks without real
+// prompt_tokens (clients like OpenCode use them for compaction).
 const promptTokenEstimationSchema = z.union([
   z.literal("auto"),
   z.literal("off"),
   z.number().positive(),
 ]);
 const promptTokenEstimationFactorSchema = z.number().positive().max(10);
+
+// Which Lumo client we claim to be in lumo.client_type (upstream
+// types-api.ts LumoClientType). The desktop shell runs the webapp with the
+// desktop bridge present, so the upstream builder reports 'lumo_desktop';
+// a plain browser reports 'frontend'. Both share the web-lumo wire
+// (headers unchanged); this only flips the identity field in the body.
+const clientTypeSchema = z
+  .enum(["frontend", "lumo_desktop", "lumo_mail"])
+  .default("lumo_desktop");
+export type ConfigClientType = z.infer<typeof clientTypeSchema>;
 
 // Validates size strings using the bytes library (same parser Express uses).
 // Strings must be a positive number with an optional unit; bytes.parse alone
@@ -190,13 +279,8 @@ const authConfigSchema = z.object({
       .max(AUTH.REFRESH_INTERVAL_HOURS_MAX),
     onError: z.boolean(),
   }),
-  browser: z.object({
-    launch: z.boolean(),
-    userDataDir: z.string(),
-    cdpEndpoint: z.string(),
-  }),
+  // SRP headers reused by login-captcha (auth.login.appVersion/userAgent).
   login: z.object({
-    binaryPath: z.string(),
     appVersion: z.string(),
     userAgent: z.string(),
   }),
@@ -219,11 +303,98 @@ const commandsConfigSchema = z.object({
   wakeword: z.string(),
 });
 
+// Lumo web app passthrough (experimental). See src/api/routes/webapp.ts.
+/**
+ * Tool policy vocabulary, matching the desktop's ToolPolicy
+ * (src-tauri/tools/connector_state.rs, serde snake_case).
+ */
+export const toolPolicySchema = z.enum(["auto_approve", "ask", "disable"]);
+export type ToolPolicy = z.infer<typeof toolPolicySchema>;
+
+/** Legacy spellings ("auto", "deny") are migrated during config load so
+ * older config.yaml files keep validating. */
+const LEGACY_POLICY_MAP = { auto: "auto_approve", deny: "disable" } as const;
+export function migrateLegacyPolicy(value: unknown): unknown {
+  if (typeof value === "string" && value in LEGACY_POLICY_MAP) {
+    const mapped = LEGACY_POLICY_MAP[value as keyof typeof LEGACY_POLICY_MAP];
+    return mapped;
+  }
+  return value;
+}
+
+const webappConfigSchema = z.object({
+  enabled: z.boolean(),
+  // Discovery-only: logs the STRUCTURE of proxied chat requests (keys,
+  // tool names, role counts) to a JSONL file — never message content.
+  wireCapture: z.boolean().optional(),
+  // Host-only in practice: changing it would tunnel the browser's Proton
+  // session to a third party. Listed in HOST_ONLY_PATHS.
+  upstream: z.string().url(),
+  // Patch served JS so getAppHref builds same-origin URLs instead of
+  // fabricated subdomain hosts (lumo.0.0.1 etc.), plus the paired SRI
+  // neutralization so patched chunks load. Kill switch for the rare case
+  // an upstream bundle update drifts from the pinned patch shapes
+  // (fail-open: no shape match = no patch, behavior = upstream).
+  // Defaults to true in config.defaults.yaml; optional here only so
+  // pre-existing config.yaml files keep parsing.
+  hostRewrite: z.boolean().optional(),
+  schedules: z.object({
+    enabled: z.boolean(),
+    maxConcurrency: z.number().int().positive(),
+  }),
+});
+export type WebappConfig = z.infer<typeof webappConfigSchema>;
+
+/** Connector backends shared by the web app bridge AND the CLI tool loop:
+ * one security surface (roots, policies, approvals) for every host that
+ * executes tools on this machine. */
+export const connectorsConfigSchema = z.object({
+  filesystem: z.object({
+    enabled: z.boolean(),
+    roots: z.array(z.string()),
+    read: toolPolicySchema,
+    write: toolPolicySchema,
+  }),
+  bash: z.object({
+    enabled: z.boolean(),
+    policy: toolPolicySchema,
+  }),
+  browser: z.object({
+    enabled: z.boolean(),
+    policy: toolPolicySchema,
+  }),
+  approvals: z.object({
+    timeoutSec: z.number().int().positive(),
+  }),
+});
+export type ConnectorsConfig = z.infer<typeof connectorsConfigSchema>;
+
+/** Server-side Lumo skills: pull the signed-in user's skill bundles from
+ * Proton and expose them as server-executed API tools. Transport follows the
+ * native client-tools path (real function schemas in, structured tool_calls
+ * out) — nothing is injected into message history. Execution goes through
+ * the SkillCache + bash connector approval gate. */
+export const skillsConfigSchema = z.object({
+  /** Sync skill bundles + offer the skill tool family on the OpenAI routes. */
+  enabled: z.boolean(),
+  /** Skill sync poll interval in seconds. */
+  syncIntervalSec: z.number().int().positive(),
+});
+export type SkillsConfig = z.infer<typeof skillsConfigSchema>;
+
+export const getSkillsConfig = (): SkillsConfig => getConfig().skills;
+
 // Outgoing-request pacing: minimum interval + human-like jitter so agent
 // tool loops don't hammer Proton back-to-back. Shared between server and CLI.
 const pacingConfigSchema = z
   .object({
     enabled: z.boolean(),
+    // How simultaneous callers are spaced: "staggered" queues them one
+    // minInterval apart (agent 3 of 3 waits 2 extra intervals); "parallel"
+    // anchors a batch of near-simultaneous arrivals at one slot and lets
+    // each pay only its own human pause, offset by a small epsilon so
+    // dispatches never collide on the same millisecond.
+    concurrency: z.enum(["staggered", "parallel"]),
     minIntervalMs: z.number().int().min(0),
     minJitterMs: z.number().int().min(0),
     maxJitterMs: z.number().int().min(0),
@@ -297,6 +468,21 @@ const compactionConfigSchema = z.object({
   minToolResultChars: z.number().int().min(0),
 });
 
+// Terse mode, shared between server and CLI: a short standing
+// instruction that keeps replies concise to save tokens.
+const terseConfigSchema = z.object({
+  enabled: z.boolean(),
+  // no-system = apply only when the client sends NO system prompt (fallback
+  //   path: voice assistants, curl/scripts, our own CLI) — clients with
+  //   their own verbosity rules are left alone.
+  // always = append even under client system prompts (may conflict).
+  // agentic = only when the client brings its own tools[] (agents like
+  //   OpenCode/Lumo Code); human-facing clients (voice, chat integrations,
+  //   scripts) never see it — their reply IS the product.
+  appliesTo: z.enum(["no-system", "always", "agentic"]),
+  prompt: z.string(),
+});
+
 const updatesConfigSchema = z.object({
   enabled: z.boolean(),
   channel: z.enum(["stable", "dev"]),
@@ -319,8 +505,17 @@ const sharedMergedFields = {
   updates: updatesConfigSchema,
   pacing: pacingConfigSchema,
   compaction: compactionConfigSchema,
+  terse: terseConfigSchema,
+  webapp: webappConfigSchema,
+  connectors: connectorsConfigSchema,
+  skills: skillsConfigSchema,
   enableWebSearch: z.boolean(),
   enableImageTools: z.boolean(),
+  // Max images per agent tool loop before tools are withdrawn; 0 = unlimited.
+  imageToolsLoopCap: z.number().int().min(0).default(3),
+  // "reference": file-path markdown, bytes reload from disk on replay.
+  // "data-url": inline base64 markdown, for clients that render from text.
+  imagesDelivery: z.enum(["reference", "data-url"]).default("reference"),
 };
 
 const serverMergedConfigSchema = z
@@ -329,12 +524,30 @@ const serverMergedConfigSchema = z
     customTools: customToolsConfigSchema,
     promptTokenEstimation: promptTokenEstimationSchema,
     promptTokenEstimationFactor: promptTokenEstimationFactorSchema,
+    clientType: clientTypeSchema,
     instructions: serverInstructionsConfigSchema,
     metrics: metricsConfigSchema,
     bodyLimit: byteSizeSchema,
     images: imagesConfigSchema,
     host: z.string().min(1),
+    /** TLS termination on the box itself, so the proxied web app is a
+     * SECURE CONTEXT on every device (WebCrypto needs https or localhost;
+     * plain http on a LAN IP shows the app's "Unsupported browser" wall).
+     * Self-signed cert autogenerated on first start unless certFile/keyFile
+     * point at operator-provided ones. */
+    tls: tlsConfigSchema,
+    /** Trust X-Forwarded-For for rate-limit identity (audit F4). Off = the
+     * socket address defines the client; on = the operator runs the box
+     * behind THEIR OWN reverse proxy that appends the real client. */
+    behindProxy: z.boolean(),
     port: z.number().int().positive(),
+    /** Opens the plain-HTTP API listener below (server.apiPort). */
+    apiHttp: z.object({ enabled: z.boolean() }),
+    /** Second, plain-HTTP listener when TLS is on (see server.ts);
+     * 0 disables. Serves API clients that reject the self-signed cert. */
+    apiPort: z.number().int().min(0).max(65535),
+    /** Max completions in flight across all request lanes (1 = fully serial). */
+    queueConcurrency: z.number().int().min(1).max(16),
     apiKey: z.string().min(1, "server.apiKey is required"),
     apiModelName: z.string().min(1),
     defaultModelTier: z.enum(LUMO_MODEL_TIERS),
@@ -409,6 +622,8 @@ function loadMergedConfig(mode: ConfigMode): MergedConfig {
     );
 
     liftServerSections(merged as Record<string, unknown>);
+    liftConnectorsSection(merged as Record<string, unknown>);
+    migrateConnectorsPolicies(merged as Record<string, unknown>);
 
     // Stage 2: apply user mode overrides for shared keys only
     for (const key of SHARED_KEYS) {
@@ -423,15 +638,15 @@ function loadMergedConfig(mode: ConfigMode): MergedConfig {
 
     // Env overrides for per-instance values so one config.yaml can serve
     // several instances.
-    const envHost = process.env.LUMO_TAMER_HOST?.trim();
+    const envHost = process.env.BOX_HOST?.trim();
     if (envHost) {
       merged.host = envHost;
     }
-    const envPort = Number(process.env.LUMO_TAMER_PORT);
+    const envPort = Number(process.env.BOX_PORT);
     if (Number.isInteger(envPort) && envPort > 0) {
       merged.port = envPort;
     }
-    const envKeyFile = process.env.LUMO_VAULT_KEY_FILE;
+    const envKeyFile = process.env.BOX_VAULT_KEY_FILE;
     if (envKeyFile) {
       const auth = merged.auth as
         { vault?: { keyFilePath?: string } } | undefined;
@@ -467,6 +682,8 @@ export function parseServerUserConfig(
   );
   const mergedRecord = merged as Record<string, unknown>;
   liftServerSections(mergedRecord);
+  liftConnectorsSection(mergedRecord);
+  migrateConnectorsPolicies(mergedRecord);
   for (const key of SHARED_KEYS) {
     if (userModeConfig?.[key]) {
       merged[key] = mergeConfigLayers(merged[key], userModeConfig[key]);
@@ -531,12 +748,17 @@ export const getCommandsConfig = () => getConfig().commands;
 export const getUpdatesConfig = () => getConfig().updates;
 export const getEnableWebSearch = () => getConfig().enableWebSearch;
 export const getEnableImageTools = () => getConfig().enableImageTools;
+export const getImageToolsLoopCap = () => getConfig().imageToolsLoopCap;
+export const getImagesDelivery = (): "reference" | "data-url" =>
+  getConfig().imagesDelivery ?? "reference";
 export type UpdatesConfig = z.infer<typeof updatesConfigSchema>;
 export type PacingConfig = z.infer<typeof pacingConfigSchema>;
 export type CompactionConfig = z.infer<typeof compactionConfigSchema>;
 export const getPacingConfig = (): PacingConfig => getConfig().pacing;
 export const getCompactionConfig = (): CompactionConfig =>
   getConfig().compaction;
+export type TerseConfig = z.infer<typeof terseConfigSchema>;
+export const getTerseConfig = (): TerseConfig => getConfig().terse;
 
 // Server-specific getters
 export function getServerConfig(): ServerMergedConfig {
@@ -545,9 +767,27 @@ export function getServerConfig(): ServerMergedConfig {
   return config as ServerMergedConfig;
 }
 
+/** Server config when in server mode; undefined otherwise (CLI).
+ * Lets shared client code read server-only sections without crashing
+ * outside the server; callers degrade to sensible defaults. */
+export function tryGetServerConfig(): ServerMergedConfig | undefined {
+  return configMode === "server" && config
+    ? (config as ServerMergedConfig)
+    : undefined;
+}
+
 export function getCustomToolsConfig() {
   const cfg = getServerConfig();
   return cfg.customTools;
+}
+
+/** lumo.client_type we claim on chat completions (upstream LumoClientType).
+ * Default 'lumo_desktop' (desktop identity); 'frontend' restores the
+ * plain-browser identity. Outside the server, the CLI never touches it —
+ * the client falls back to the upstream default. Callers cast to the
+ * upstream enum at the wire boundary. */
+export function getClientType(): ConfigClientType {
+  return tryGetServerConfig()?.clientType ?? "lumo_desktop";
 }
 
 export function getServerInstructionsConfig() {
@@ -568,6 +808,16 @@ export function getReasoningConfig() {
 export function getImagesConfig() {
   const cfg = getServerConfig();
   return cfg.images;
+}
+
+export function getWebappConfig(): z.infer<typeof webappConfigSchema> {
+  return getConfig().webapp;
+}
+
+/** The one connector config: top-level `connectors:` (shared by server and
+ * CLI). loadMergedConfig lifts legacy `webapp.connectors` overrides into it. */
+export function getConnectorsConfig(): ConnectorsConfig {
+  return getConfig().connectors;
 }
 
 // CLI-specific getters

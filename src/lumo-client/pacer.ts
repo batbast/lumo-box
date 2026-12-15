@@ -19,6 +19,15 @@ let lastDispatchAt = 0;
 /** Length of the last Lumo reply, for the simulated reading pause. */
 let lastResponseChars = 0;
 
+/** Start of the current parallel batch (pacing.concurrency: parallel). */
+let batchAnchor = 0;
+let batchMembers = 0;
+
+/** Calls arriving within this window of the batch anchor join it. A
+ * fan-out dispatches within milliseconds; later arrivals are sequential
+ * requests and owe pairwise spacing. */
+const BATCH_WINDOW_MS = 250;
+
 /** Symmetric triangular draw in [-1, 1]: two uniforms minus one. */
 const triangular = () => Math.random() + Math.random() - 1;
 
@@ -28,13 +37,19 @@ const triangular = () => Math.random() + Math.random() - 1;
 export type PacingPlan =
   { kind: "user"; typingChars: number } | { kind: "machine" } | { kind: "aux" };
 
-/** True when the last turn carries a proxy-fed tool result. Nobody types
- *  those; a length-proportional typing pause there would correlate wait
- *  time perfectly with tool-output size — a machine signature. */
+/** True when the last turn is a machine-fed continuation nobody typed:
+ *  - legacy mode: a user turn with the [Tool Result: prefix.
+ *  - native mode: ToolResult / ToolCall wire turns (the official client
+ *    roles; they never carry typed text). Length-proportional typing
+ *    pauses there would correlate wait time perfectly with tool-output
+ *    size — a machine signature (and minute-long "typing" farces). */
 export function isToolResultTurn(turns: Turn[]): boolean {
   const last = turns[turns.length - 1];
+  if (!last) return false;
+  if (last.role === Role.ToolResult || last.role === Role.ToolCall) {
+    return true;
+  }
   return (
-    !!last &&
     last.role === Role.User &&
     (last.content ?? "").trimStart().startsWith(TOOL_RESULT_PREFIX)
   );
@@ -171,6 +186,32 @@ export function computePacingDelay(
         : cfg.minIntervalMs) * intervalJitter,
     ),
   );
+  if (cfg.concurrency === "parallel") {
+    // Batch model: near-simultaneous arrivals share one anchor slot; each
+    // pays only its own human pause plus its member index, so N concurrent
+    // agents cost N paces once, not N stacked intervals of queue position.
+    // Solo arrivals (no fresh batch) anchor a new batch and keep pairwise
+    // spacing against the previous dispatch.
+    const joinsBatch = batchMembers > 0 && now - batchAnchor <= BATCH_WINDOW_MS;
+    if (!joinsBatch) {
+      // Fresh batch: anchor behind the pairwise floor, never before it —
+      // a solo arrival still honors the interval since the last dispatch.
+      batchAnchor = Math.max(nextSlot, lastDispatchAt + minInterval, now);
+      batchMembers = 0;
+    }
+    const memberIndex = batchMembers++;
+    // Member spacing: one sub-interval between batch members, so dispatches
+    // inside a batch stay visibly ordered but never stack full intervals.
+    const memberSpacing = Math.max(1, Math.round(minInterval / 4));
+    const earliest = Math.max(
+      batchAnchor + memberIndex * memberSpacing,
+      Math.round(now + delay),
+    );
+    lastDispatchAt = Math.max(lastDispatchAt, earliest);
+    nextSlot = Math.max(nextSlot, earliest + minInterval);
+    return Math.max(0, earliest - now);
+  }
+
   let floor = nextSlot;
   if (inBurst) {
     // The previous dispatch happened inside this burst; relax its spacing

@@ -10,6 +10,7 @@ import {
   getReasoningConfig,
   getServerConfig,
   getServerInstructionsConfig,
+  getSkillsConfig,
 } from "../app/config.js";
 import { deterministicUUID } from "../app/id-generator.js";
 import { getMetrics } from "../app/metrics.js";
@@ -24,15 +25,34 @@ import {
   resolveReasoning,
 } from "../lumo-client/model-tier.js";
 import type { LumoModelTier } from "../lumo-client/types.js";
-import { buildInstructions } from "./instructions.js";
+import type { FunctionTool } from "../proton/chat-completions-body.js";
+import {
+  buildInstructions,
+  buildNativeModuleInstructions,
+} from "./instructions.js";
 import {
   parseToolChoice,
   toolChoiceInstruction,
   toolsForChoice,
 } from "./tools/tool-choice.js";
+import { normalizeClientTools } from "../proton/client-tools-normalize.js";
 import type { ConversationId } from "../conversations/types.js";
+import type {
+  ConversationStore,
+  FallbackStore,
+} from "../conversations/index.js";
+import {
+  CODE_MODE_HINT_INSTRUCTION,
+  hasCodeModeExecutor,
+} from "./tools/code-mode-hint.js";
+import { getTerseConfig } from "../app/config.js";
 import type { EndpointDependencies, OpenAITool } from "./types.js";
 import type { Turn } from "../lumo-client/index.js";
+import {
+  skillFunctionTools,
+  formatSkillCatalogue,
+} from "../skills/skill-tools.js";
+import type { SkillRuntime } from "../skills/runtime.js";
 
 export function conversationIdFromUser(user: string): ConversationId {
   return deterministicUUID(`user:${user}`);
@@ -51,6 +71,67 @@ export function conversationIdFromUserField(
   return conversationIdFromUser(user);
 }
 
+/**
+ * Resolve the conversation a request belongs to, the way the web client
+ * implies one per chat: explicit sources first, then the opening user
+ * message, whose identity defines the session. Order:
+ *
+ * 1. `user` field (legacy deriveIdFromUser path, e.g. Home Assistant)
+ * 2. `x-lumo-conversation` header value (agent clients like OpenCode that
+ *    cannot stamp the body but can send headers)
+ * 3. The FIRST user message of the history: an agent session starts with
+ *    a distinct opening prompt, so hashing it yields one stable
+ *    conversation per session — a session resumed after compaction keeps
+ *    the same id because agents retain the opening prompt in the
+ *    compacted history.
+ *
+ * Returning undefined keeps the stateless path (no persistence, no
+ * title): only when even a user message is absent (pure continuation
+ * requests must not synthesize a new conversation).
+ */
+export function resolveConversationId(
+  user: string | undefined,
+  headerConversation: string | undefined,
+  firstUserMessage: string | undefined,
+): ConversationId | undefined {
+  const fromUserField = conversationIdFromUserField(user);
+  if (fromUserField) return fromUserField;
+
+  if (headerConversation && headerConversation.trim()) {
+    return conversationIdFromClient(headerConversation.trim());
+  }
+
+  if (firstUserMessage && firstUserMessage.trim()) {
+    // Prefix only: agent-side compaction may drop the full first message,
+    // but the opening characters of the session's first prompt are the
+    // most stable anchor available. (Header support remains the
+    // reliable route for agents that can set one.)
+    return conversationIdFromClient(firstUserMessage.slice(0, 256));
+  }
+  return undefined;
+}
+
+/**
+ * Detect OpenCode's internal title-summarize request (small_model): its
+ * only user message is OpenCode's own title prompt template
+ * ("Here is the first message of the conversation … Reply with only the
+ * title."). Left alone, resolveConversationId hashes that prompt into its
+ * own conversation id — creating a second, junk "New Conversation" chat in
+ * Proton for every real session (the known 2-chats issue). These requests
+ * must run stateless: the completion still answers OpenCode (it uses the
+ * text for its local chat title), but nothing is persisted or pushed.
+ */
+export function isAgentInternalTitleRequest(
+  firstUserContent: string | undefined,
+): boolean {
+  if (!firstUserContent) return false;
+  return (
+    firstUserContent.includes(
+      "Here is the first message of the conversation",
+    ) && firstUserContent.includes("Reply with only the title")
+  );
+}
+
 /** Counts as user input: user role, tool result, or function_call_output
  * (the latter two flatten to user turns before hitting Lumo). */
 export function isUserishMessage(message: unknown): boolean {
@@ -61,12 +142,19 @@ export function isUserishMessage(message: unknown): boolean {
   );
 }
 
-/** Re-inject tool protocol on every turn. Long coding sessions forget a first-only inject. */
+/** Injection position:
+ * - native mode: always "system" — a leading role:"system" message; the
+ *   server.instructions.injectInto toggle never applies.
+ * - legacy with client tools: "last" — the JSON protocol relies on
+ *   user-turn visibility and can fall out of the attention window otherwise.
+ * - legacy without tools: the configured toggle. */
 export function resolveInjectInto(
   toolCount: number | undefined,
-): "first" | "last" {
+): "first" | "last" | "system" {
   const configured = getServerInstructionsConfig().injectInto;
-  if (toolCount && toolCount > 0 && getCustomToolsConfig().enabled) {
+  const customTools = getCustomToolsConfig();
+  if (customTools.mode === "native") return "system";
+  if (toolCount && toolCount > 0 && customTools.enabled) {
     return "last";
   }
   return configured;
@@ -163,22 +251,143 @@ export function resolveRequestTier(
 export type PreparedTools = {
   tools?: OpenAITool[];
   instructions: string;
-  injectInto: "first" | "last";
+  injectInto: "first" | "last" | "system";
+  /** Native mode: tools converted for the request tools array. */
+  clientTools?: FunctionTool[];
 };
 
+/** Pinned into every native-mode request so long histories don't tempt the
+ * model back into emitting tool calls as text. */
+const NATIVE_TOOL_PIN_INSTRUCTION =
+  "When you need a tool, ALWAYS use the native function-calling mechanism (the provided tool schemas). NEVER emit tool calls as JSON text or code fences.";
+
+/** Terse-mode instruction.
+ *
+ * "no-system": only when the client sends NO system prompt (conflicting
+ * verbosity rules cause friction).
+ * "always": append even under client system prompts.
+ * "agentic": only when the client brings its own tools[] — agent traffic
+ * (OpenCode, Lumo Code) where turn length burns the per-turn output cap;
+ * human-facing clients (voice, chat integrations, scripts) never see it.
+ *
+ * Suppressed in JSON mode: brevity advice could nudge the model toward
+ * dropping required fields. */
+export function terseInstruction(
+  hasClientSystem: boolean,
+  jsonMode: boolean,
+  hasClientTools = false,
+): string | undefined {
+  const config = getTerseConfig();
+  if (!config.enabled || jsonMode) return undefined;
+  if (hasClientSystem && config.appliesTo === "no-system") return undefined;
+  if (config.appliesTo === "agentic" && !hasClientTools) return undefined;
+  const prompt = config.prompt.trim();
+  return prompt.length > 0 ? prompt : undefined;
+}
+
+/** Append the server-executed skill tool schemas to a native-mode prepared
+ * request. Gating (getSkillsConfig): enabled only — when a catalogue
+ * exists, every native-mode request with tools[] gets the skill family
+ * (the old intent heuristic starved skill-driven research; same call as
+ * web search). Nothing
+ * is injected into the instructions: the schemas ARE the protocol.
+ *
+ * Prepared mid-pipeline by the routes AFTER tryPrepareTools so it can also
+ * fire on client-less requests (the nativeMode gate above requires client
+ * tools; skills must stay native without them). */
+export function augmentWithSkillTools(
+  prepared: PreparedTools,
+  /** The live skill runtime; its sync inventory feeds the catalogue. */
+  runtime: import("../skills/runtime.js").SkillRuntime | undefined,
+  instructions?: string,
+): PreparedTools {
+  const config = getSkillsConfig();
+  if (!config.enabled || !runtime) return prepared;
+  // Skills ride the native path only — in legacy mode there is no
+  // structured channel for them and injecting text would poison history.
+  if (getCustomToolsConfig().mode !== "native") return prepared;
+  const skills = runtime.sync.listSkills();
+  const catalogue = formatSkillCatalogue(skills);
+  // No catalogue (nothing enabled / nothing synced): offer nothing — the
+  // tools would only produce "unknown skill" errors.
+  if (!catalogue) return prepared;
+  const skillTools = skillFunctionTools();
+  return {
+    ...prepared,
+    clientTools: [...(prepared.clientTools ?? []), ...skillTools],
+    // Upstream helper.ts: the catalogue travels in the system turn (inside
+    // the encrypted channel); skill names never appear in the schemas.
+    // Base = prepared.instructions (the caller's `instructions` param is the
+    // RAW system prompt, not the prepared one — using it here dropped the
+    // prepared base when both existed).
+    instructions: [prepared.instructions, catalogue]
+      .filter(Boolean)
+      .join("\n\n"),
+    // Keep request.tools clean: the client never sees server-executed tools.
+  };
+}
+
 export function prepareToolsAndInstructions(
-  tools: OpenAITool[] | undefined,
+  toolsRaw: OpenAITool[] | undefined,
   rawChoice: unknown,
   clientInstructions?: string,
   extraInstructions?: string,
   compact = false,
 ): PreparedTools {
   const choice = parseToolChoice(rawChoice);
+  const tools = normalizeClientTools(toolsRaw);
   const effective = toolsForChoice(tools, choice);
+  const nativeMode = getCustomToolsConfig().mode === "native";
+
+  if (nativeMode && effective && effective.length > 0) {
+    // Structured tools ride the request; injected text is the client/system
+    // instructions plus native-mode module prompts, never the legacy
+    // JSON-in-text protocol boilerplate.
+    const codeModeHint =
+      getCustomToolsConfig().codeModeHint !== false &&
+      hasCodeModeExecutor(effective)
+        ? CODE_MODE_HINT_INSTRUCTION
+        : undefined;
+    const terse = terseInstruction(
+      Boolean(clientInstructions),
+      Boolean(extraInstructions),
+      effective.length > 0,
+    );
+    return {
+      tools: effective,
+      instructions: appendInstructions(
+        clientInstructions,
+        buildNativeModuleInstructions(),
+        codeModeHint,
+        terse,
+        NATIVE_TOOL_PIN_INSTRUCTION,
+        extraInstructions,
+      ),
+      injectInto: resolveInjectInto(0),
+      clientTools: effective.map((tool) => ({
+        type: "function",
+        function: {
+          name: tool.function.name,
+          description: tool.function.description ?? "",
+          parameters: tool.function.parameters as
+            Record<string, unknown> | undefined,
+        },
+      })),
+    };
+  }
+
+  // Legacy/no-tools path: terse rides the same gating (no client system
+  // prompt → append; JSON mode suppressed via extraInstructions). Agentic
+  // mode never fires here — this path means the client brought no tools.
+  const terse = terseInstruction(
+    Boolean(clientInstructions),
+    Boolean(extraInstructions),
+  );
   return {
     tools: effective,
     instructions: appendInstructions(
       buildInstructions(effective, clientInstructions, { compact }),
+      terse,
       toolChoiceInstruction(choice),
       extraInstructions,
     ),
@@ -225,15 +434,82 @@ export function shouldRequestTitle(
   );
 }
 
+/** Project-space routing: the agent client may stamp a per-request project
+ * name (`x-lumo-project` header; OpenCode can set provider headers per
+ * project via opencode.json, which is cwd-isomorphic). Undefined falls
+ * back to the configured default space. Sanitized like titles: trimmed,
+ * bounded, non-empty required. */
+export function resolveProjectName(
+  headerProject: string | undefined,
+): string | undefined {
+  if (typeof headerProject !== "string") return undefined;
+  const trimmed = headerProject.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, 100);
+}
+
+/**
+ * Shared conversation resolution for the OpenAI-compatible routes.
+ *
+ * Resolves the conversation id from an explicit id (header sources win) or,
+ * for conversation-less agent sessions, from the session's opening user
+ * prompt (see resolveConversationId). Agent-internal title-summarize
+ * requests are detected and answered stateless: they carry the agent's own
+ * title prompt as the only user message and must not spawn a second junk
+ * conversation.
+ */
+export function resolveRouteConversation(
+  userField: string | undefined,
+  req: { headers: Record<string, unknown> },
+  firstUserContent: string | undefined,
+  explicit: ConversationId | undefined = undefined,
+): ConversationId | undefined {
+  const conversationId =
+    explicit ??
+    (() => {
+      const headerConversation =
+        typeof req.headers["x-lumo-conversation"] === "string"
+          ? (req.headers["x-lumo-conversation"] as string)
+          : undefined;
+      return resolveConversationId(
+        userField,
+        headerConversation,
+        firstUserContent,
+      );
+    })();
+  if (conversationId && isAgentInternalTitleRequest(firstUserContent)) {
+    return undefined; // agent-internal title request: stateless
+  }
+  return conversationId;
+}
+
+/** Conversation persistence store for a request: the global default, or
+ * the per-project view when the request carries x-lumo-project. Existing
+ * conversations keep their original space either way (their spaceId is
+ * stored on the conversation); the project only places NEW ones. */
+export function storeForRequest(
+  deps: EndpointDependencies,
+  projectName: string | undefined,
+): ConversationStore | FallbackStore | undefined {
+  const store = deps.conversationStore;
+  if (!projectName || !store) return store;
+  if (typeof (store as ConversationStore).forProject === "function") {
+    return (store as ConversationStore).forProject(projectName);
+  }
+  return store;
+}
+
 export function persistInboundTurns(
   deps: EndpointDependencies,
   conversationId: ConversationId | undefined,
   turns: Turn[],
+  projectName?: string,
 ): void {
-  if (conversationId && deps.conversationStore && turns.length > 0) {
-    deps.conversationStore.appendMessages(conversationId, turns);
+  const store = storeForRequest(deps, projectName);
+  if (conversationId && store && turns.length > 0) {
+    store.appendMessages(conversationId, turns);
     logger.debug(
-      { conversationId, messageCount: turns.length },
+      { conversationId, messageCount: turns.length, projectName },
       "Persisted conversation messages",
     );
     return;

@@ -7,7 +7,6 @@ import {
   APP,
   APP_GITHUB_URL,
   AUTH,
-  CDP,
   DOCKER_UPDATE,
   ENUMS,
   GITHUB,
@@ -83,6 +82,65 @@ export const CONFIG_CATEGORIES: ConfigCategory[] = [
     blurb: "Prometheus /metrics endpoint and runtime counters.",
   },
   {
+    id: "webapp",
+    title: "Lumo Web App",
+    blurb:
+      "Experimental passthrough for the official Lumo web app (webapp.enabled).",
+  },
+  {
+    id: "webappGeneral",
+    title: "General",
+    parent: "webapp",
+    blurb: "Passthrough switch and upstream.",
+  },
+  {
+    id: "webappSchedules",
+    title: "Schedules",
+    parent: "webapp",
+    blurb: "Server-side schedule runner for the proxied app.",
+  },
+  {
+    id: "connectors",
+    title: "Connectors",
+    blurb:
+      "Tool backends (filesystem, bash, browser) for the web app AND the CLI. Off by default.",
+  },
+  {
+    id: "connectorsFilesystem",
+    title: "Filesystem",
+    parent: "connectors",
+    blurb: "Read and edit files in allowed directories.",
+  },
+  {
+    id: "connectorsBash",
+    title: "Bash",
+    parent: "connectors",
+    blurb: "Run shell commands through configured executors.",
+  },
+  {
+    id: "connectorsBrowser",
+    title: "Browser",
+    parent: "connectors",
+    blurb: "Browser automation backend.",
+  },
+  {
+    id: "connectorsApprovals",
+    title: "Approvals",
+    parent: "connectors",
+    blurb: "How long the box waits when a tool needs your approval.",
+  },
+  {
+    id: "skills",
+    title: "Skills",
+    blurb: "Server-executed skills synced from your skill sources.",
+  },
+  {
+    id: "skillsGeneral",
+    title: "General",
+    parent: "skills",
+    blurb: "Enable skills and how often they refresh.",
+  },
+  {
     id: "pacing",
     title: "Pacing",
     parent: "server",
@@ -113,6 +171,12 @@ export const CONFIG_CATEGORIES: ConfigCategory[] = [
     blurb: "Thinking effort defaults.",
   },
   {
+    id: "terse",
+    title: "Terse Replies",
+    parent: "models",
+    blurb: "Nudge Lumo to answer shortly when no system prompt sets a style.",
+  },
+  {
     id: "tools",
     title: "Tools",
     blurb: "Native Proton tools and custom (JSON) tool integration.",
@@ -121,7 +185,13 @@ export const CONFIG_CATEGORIES: ConfigCategory[] = [
     id: "toolsGeneral",
     title: "General",
     parent: "tools",
-    blurb: "Web search and custom tool master switch.",
+    blurb: "Web search, image tools, and the custom tool master switch.",
+  },
+  {
+    id: "toolsTransport",
+    title: "Transport",
+    parent: "tools",
+    blurb: "Native vs. legacy tool transport and the Home Assistant module.",
   },
   {
     id: "routing",
@@ -204,7 +274,7 @@ export const CONFIG_CATEGORIES: ConfigCategory[] = [
     blurb: "Docker socket access and auto-apply settings.",
   },
   // Niche surfaces
-  { id: "cli", title: "CLI", blurb: "Desktop tamer CLI only." },
+  { id: "cli", title: "CLI", blurb: "Desktop lumo_box CLI only." },
   {
     id: "cliGeneral",
     title: "General",
@@ -235,18 +305,6 @@ export const CONFIG_CATEGORIES: ConfigCategory[] = [
     title: "Vault",
     parent: "expert",
     blurb: "Encrypted token storage and its key material.",
-  },
-  {
-    id: "expertLogin",
-    title: "Login Binary",
-    parent: "expert",
-    blurb: "proton-auth Go binary path and spoofed client headers.",
-  },
-  {
-    id: "expertBrowser",
-    title: "Browser Extract",
-    parent: "expert",
-    blurb: "Chromium sidecar extraction for browser sign-in.",
   },
   {
     id: "expertMock",
@@ -302,7 +360,7 @@ const COPY: Record<string, FieldCopy> = {
   "server.customTools.recovery.bounceDanglingColon": {
     label: "Bounce dangling-colon replies",
     hint: "Bounce when Lumo announces an action and ends on a colon without a tool call.",
-    more: `Lumo sometimes writes "Let me read the config:" and stops — the tool call never follows. With this on, tamer detects the dangling colon and retries once with a reminder to emit the JSON block. Turn off if you want such half-answers passed through unchanged.`,
+    more: `Lumo sometimes writes "Let me read the config:" and stops — the tool call never follows. With this on, lumo_box detects the dangling colon and retries once with a reminder to emit the JSON block. Turn off if you want such half-answers passed through unchanged.`,
   },
   "server.customTools.recovery.bounceNarration": {
     label: "Bounce narrated tool calls",
@@ -312,7 +370,7 @@ const COPY: Record<string, FieldCopy> = {
   "server.customTools.recovery.bounceBlankReply": {
     label: "Bounce thinking-only replies",
     hint: "Bounce replies with no message text at all (thought loops).",
-    more: `Lumo can burn an entire reply on internal reasoning and return zero message text, looping forever while “thinking”. With this on, tamer detects the empty content and retries with a nudge to answer visibly.`,
+    more: `Lumo can burn an entire reply on internal reasoning and return zero message text, looping forever while “thinking”. With this on, lumo_box detects the empty content and retries with a nudge to answer visibly.`,
   },
   "server.customTools.recovery.danglingColonMaxLength": {
     label: "Dangling-colon max total length",
@@ -329,6 +387,18 @@ const COPY: Record<string, FieldCopy> = {
     hint: "Chars of a coached reply held back before streaming resumes. 0 streams everything live; bounce-worthy openings may reach the client first.",
     examples: sample("2000"),
   },
+  // repeatWarnThreshold removed with the repeat-guard (2026-12).
+  "server.customTools.mode": {
+    label: "Tool transport",
+    hint: "legacy = tool JSON in a prompt code block (proven). native = real function calling via the request tools array.",
+    more: "Legacy teaches the model the JSON-block protocol by injecting instructions and parses calls back out of the reply — works everywhere. Native sends the client tools as structured function tools on the chat request (upstream clientTools support) and receives structured tool_calls back: no protocol prompt, no heuristics. Requires the Lumo backend to accept client function tools; flip back to legacy if Proton changes the wire format.",
+    choices: ["native", "legacy"],
+  },
+  "server.customTools.native.instructions.modules": {
+    label: "Native instruction modules",
+    hint: "Per-module prompts for native mode: domain/workflow knowledge only.",
+    more: "Separate from the legacy module prompts: in native mode the tool schemas carry the calling convention, so prompts here hold workflow knowledge (e.g. call the skill guide first). A module without a native prompt delivers nothing in native mode — the legacy JSON-protocol text never leaks.",
+  },
   "server.customTools.routing.nativeTools": {
     label: "Native tool routing",
     hint: "auto = hide native tools when custom tools are active. Leave on auto.",
@@ -337,8 +407,8 @@ const COPY: Record<string, FieldCopy> = {
   },
   "auth.method": {
     label: "Sign-in method",
-    hint: "login = /auth. browser, session-fork and login-captcha are fallbacks.",
-    more: `login: Proton sign-in or password on /auth. That is the normal path.\nbrowser: extract a Chromium session (CDP sidecar). Not everyday login.\nsession-fork: sign in via account.proton.me in any browser.\nlogin-captcha: like login, but can also solve a CAPTCHA.`,
+    hint: "login = /auth (Proton sign-in, like the desktop app). session-fork and login-captcha are fallbacks.",
+    more: `login: Proton sign-in on /auth. That is the normal path (same flow as the desktop app).\nsession-fork: sign in via account.proton.me in any browser.\nlogin-captcha: like login, but can also solve a CAPTCHA.`,
     choices: AUTH_METHODS,
     noDefault: true,
   },
@@ -354,27 +424,9 @@ const COPY: Record<string, FieldCopy> = {
     label: "Refresh on 401",
     hint: "Refresh immediately when Proton returns 401.",
   },
-  "auth.browser.launch": {
-    label: "Launch a browser window",
-    hint: "Playwright Chromium extract only. Everyday login is /auth in your own browser.",
-    more: "On a desktop with a display, leave this on. Inside Docker there is no Chrome in the tamer image — leave this off. After a sidecar login, tamer writes launch: false for you. Do not turn it back on in the container.",
-  },
-  "auth.browser.userDataDir": {
-    label: "Browser profile directory",
-    hint: "Persistent profile for that window (cookies only). Relative to LUMO_HOME.",
-  },
-  "auth.browser.cdpEndpoint": {
-    label: "Chrome DevTools endpoint",
-    hint: "Chrome DevTools URL when launch is off (Docker sidecar or already-running Chrome).",
-    more: `Used only when launch is false. localhost is a Chrome on the same machine (desktop). Inside Docker/Portainer the sidecar is ${CDP.DOCKER} — not localhost. After extraction, stop and remove only ${APP.BROWSER_CONTAINER_NAME}; leave tamer on port ${PORTS.TAMER}.`,
-    examples: [
-      { label: "Example 1 — desktop Chrome", value: CDP.DESKTOP },
-      { label: "Example 2 — Docker sidecar", value: CDP.DOCKER },
-    ],
-  },
   "auth.vault.path": {
     label: "Vault file",
-    hint: "Encrypted token file (AES-256-GCM). Relative to LUMO_HOME.",
+    hint: "Encrypted token file (AES-256-GCM). Relative to BOX_HOME.",
   },
   "auth.vault.keychain.service": {
     label: "Keychain service",
@@ -396,17 +448,49 @@ const COPY: Record<string, FieldCopy> = {
       { label: "Example 2 — file on disk", value: "/data/vault-key" },
     ],
   },
-  "auth.login.binaryPath": {
-    label: "proton-auth binary",
-    hint: "Path to the proton-auth Go binary used by password login.",
-  },
   "auth.login.appVersion": {
     label: "Login app version header",
-    hint: "App-version header sent with password login (Drive fallback / CAPTCHA dodge).",
+    hint: "App-version header sent with password login (SRP / CAPTCHA dodge).",
   },
   "auth.login.userAgent": {
     label: "Login User-Agent",
     hint: "User-Agent sent with password login.",
+  },
+  "auth.loginCaptcha.binaryPath": {
+    label: "proton-auth-captcha binary",
+    hint: "Path to the proton-auth-captcha Go binary (npm run build:login-captcha).",
+  },
+  "auth.loginCaptcha.captchaAutoOpen": {
+    label: "Auto-open CAPTCHA page",
+    hint: "Open the CAPTCHA page in the default browser when a challenge appears.",
+  },
+  "auth.loginCaptcha.extraArgs": {
+    label: "Extra binary flags",
+    hint: "Flags passed to proton-auth-captcha as-is (e.g. proxy settings).",
+    examples: sample('[]'),
+  },
+  "auth.sessionFork.pollIntervalSeconds": {
+    label: "Fork poll interval (s)",
+    hint: "How often to poll for the deposited session while waiting for login.",
+    examples: sample("10"),
+  },
+  "auth.sessionFork.maxPollAttempts": {
+    label: "Fork max poll attempts",
+    hint: "Give up after this many polls (interval x attempts = timeout).",
+    examples: sample("60"),
+  },
+  "auth.sessionFork.maxConsecutiveFailures": {
+    label: "Fork max consecutive errors",
+    hint: "Give up after this many consecutive network errors while polling.",
+    examples: sample("3"),
+  },
+  "auth.sessionFork.childClientID": {
+    label: "Fork client ID",
+    hint: "Client ID requested for the forked session; must carry Lumo's app scope.",
+  },
+  "auth.sessionFork.showQrCode": {
+    label: "Show sign-in QR code",
+    hint: "Also print a QR code for Proton's own 'sign in with another device' feature.",
   },
   "test.mock.enabled": {
     label: "Mock Proton responses",
@@ -430,7 +514,7 @@ const COPY: Record<string, FieldCopy> = {
   },
   "log.filePath": {
     label: "Log file",
-    hint: "Log file when destination is file. Relative to LUMO_HOME.",
+    hint: "Log file when destination is file. Relative to BOX_HOME.",
   },
   "log.messageContent": {
     label: "Log chat text",
@@ -440,12 +524,12 @@ const COPY: Record<string, FieldCopy> = {
   "log.dumpApiPath": {
     label: "Dump Proton API calls",
     hint: "If set, append one JSON line per Proton API call (no auth headers). Empty = off.",
-    more: "Relative to LUMO_HOME, or empty. Each Proton call becomes one JSON line without cookies or auth headers. Useful when a 400/422 needs the raw body.",
+    more: "Relative to BOX_HOME, or empty. Each Proton call becomes one JSON line without cookies or auth headers. Useful when a 400/422 needs the raw body.",
     examples: sample("proton-api.jsonl"),
   },
   "conversations.databasePath": {
     label: "Conversation database path",
-    hint: "IndexedDB files when the in-memory store is off. Relative to LUMO_HOME.",
+    hint: "IndexedDB files when the in-memory store is off. Relative to BOX_HOME.",
   },
   "conversations.deriveIdFromUser": {
     label: "Group chats by user field",
@@ -454,13 +538,13 @@ const COPY: Record<string, FieldCopy> = {
   },
   "conversations.useFallbackStore": {
     label: "In-memory conversation store",
-    hint: "In-memory store (default). Off uses Proton IndexedDB. Leave on unless you know.",
-    more: "On: simple in-memory store (the default, matches what most clients need). Off: Proton Redux + IndexedDB under databasePath. Turn off only if you are debugging the upstream store.",
+    hint: "Off (default): the full web-app store (Redux + IndexedDB) — chats persist and sync. On: memory-only fallback.",
+    more: "Off is the bridge default: the same store the web/desktop app uses (Redux + IndexedDB under databasePath), so conversations persist and sync to Proton. While not logged in (no keyPassword) or if that store fails to start, the box falls back to in-memory automatically. On forces the simple in-memory store — nothing persists, nothing syncs; useful for debugging the upstream stack.",
   },
   "conversations.enableSync": {
     label: "Sync chats to Proton",
-    hint: "Push threads to Proton so they show up on lumo.proton.me. Only available with Lumo-scoped login.",
-    more: "Only works when auth.method is browser or session-fork. Plain login may lack Lumo scope. Without scope, chat still works; Proton will not store the thread.",
+    hint: "Off (default): the box works, Proton stores nothing. On: sessions appear in the web app.",
+    more: "Off by default. With sync on, requires auth.method login (Proton keys in the vault) or session-fork. Without sync, chat still works and no store machinery runs; Proton will not store the thread.",
   },
   "conversations.projectName": {
     label: "Proton project name",
@@ -475,12 +559,12 @@ const COPY: Record<string, FieldCopy> = {
   "updates.enabled": {
     label: "Check for updates",
     hint: "Look up GitHub Releases on a timer and show the Update button.",
-    more: "Save applies channel/repo/interval immediately (no Restart). Checking is HTTP only. Applying uses the Docker socket on this container. LUMO_TAMER_IMAGE in .env must match the channel after a switch.",
+    more: "Save applies channel/repo/interval immediately (no Restart). Checking is HTTP only. Applying uses the Docker socket on this container. BOX_IMAGE in .env must match the channel after a switch.",
   },
   "updates.channel": {
     label: "Release channel",
     hint: `stable (default) = ${GITHUB.STABLE_BRANCH} / GitHub latest + GHCR :${DOCKER_UPDATE.STABLE_TAG}. dev = prereleases + GHCR :${DOCKER_UPDATE.DEV_TAG}.`,
-    more: `Each channel is its own track. stable/main = latest GitHub release (not -dev). dev = newest prerelease. Switching to an older main build is a downgrade — config and the vault may not load. After a switch, set LUMO_TAMER_IMAGE in .env to :${DOCKER_UPDATE.STABLE_TAG} or :${DOCKER_UPDATE.DEV_TAG} so compose does not roll back.`,
+    more: `Each channel is its own track. stable/main = latest GitHub release (not -dev). dev = newest prerelease. Switching to an older main build is a downgrade — config and the vault may not load. After a switch, set BOX_IMAGE in .env to :${DOCKER_UPDATE.STABLE_TAG} or :${DOCKER_UPDATE.DEV_TAG} so compose does not roll back.`,
     choices: ["stable", "dev"],
     examples: [
       { label: "Example 1 — main / stable", value: "stable" },
@@ -516,21 +600,135 @@ const COPY: Record<string, FieldCopy> = {
     more: "Anonymous GitHub API is limited to ~60 requests per hour per IP; the periodic release check can exhaust that and the chip shows a 403. A fine-grained read-only token (no scopes needed for public repos) fixes it. Saved into config.yaml, which is never synced by updates. This page never displays the current value; saving with the field empty keeps the existing token — use Clear to remove it.",
     kind: "secret",
   },
+  "webapp.enabled": {
+    label: "Serve the Lumo web app",
+    hint: "Proxy the official Lumo web app through this server and open it at the root URL.",
+    more: "Off by default. When on, requests that match no lumo_box route are proxied to the Lumo web app: you browse and sign in to Proton inside the page, chats run client-side with Lumo's own encryption. The /v1 API, /auth, /config keep working unchanged. The page's own Proton session lives in your browser cookies, not on this server.",
+  },
+  "webapp.upstream": {
+    label: "Web app upstream",
+    hint: "Where web app traffic is proxied to. Change only in config.yaml on the host.",
+    more: "Host-only on purpose: raising this to a third-party URL would tunnel the browser's Proton login through that third party.",
+  },
+  "webapp.hostRewrite": {
+    label: "Host rewrite",
+    hint: "Patch the served web app so its links stay on your host instead of fabricated Proton subdomains.",
+    more: "The Lumo web app derives sibling-app URLs by swapping the first hostname label — correct on proton.me, broken on localhost or LAN IPs (it builds hosts like lumo.0.0.1 that cannot exist). On: the proxy patches the served JavaScript so every link stays same-origin, and neutralizes the bundle's integrity hashes so the patched code loads. Off: serve upstream code untouched — only useful to isolate a suspected patch problem after a Proton bundle update.",
+  },
+  "connectors.filesystem.enabled": {
+    label: "Filesystem connector",
+    hint: "Let the web app read and edit files in configured directories.",
+    more: "Off by default. Tools fs_read, fs_search, fs_write, fs_edit execute on this server. Reads follow the read policy, writes the write policy.",
+  },
+  "connectors.filesystem.roots": {
+    label: "Allowed directories",
+    hint: "Directories Lumo may touch. Change only in config.yaml on the host.",
+    more: "Empty means the connector refuses everything. Paths on this machine — editable only in config.yaml, like the upstream URL.",
+  },
+  "connectors.filesystem.read": {
+    label: "Read policy",
+    hint: "auto_approve runs fs_read and fs_search without asking.",
+    more: "Desktop vocabulary (ToolPolicy in connector_state.rs): auto_approve / ask / disable.",
+    choices: ["auto_approve", "ask", "disable"],
+  },
+  "connectors.filesystem.write": {
+    label: "Write policy",
+    hint: "auto_approve runs fs_write and fs_edit without asking.",
+    more: "Defaults to disable: writing files on the host should always be an explicit decision.",
+    choices: ["auto_approve", "ask", "disable"],
+  },
+  "connectors.bash.enabled": {
+    label: "Bash connector",
+    hint: "Let the web app run shell commands on this server.",
+    more: "Off by default. Every bash__run call follows the bash policy.",
+  },
+  "connectors.bash.policy": {
+    label: "Bash policy",
+    hint: "auto_approve runs bash__run without asking, ask shows an approval card.",
+    more: "Executes arbitrary shell commands — keep ask or disable unless you have a reason.",
+    choices: ["auto_approve", "ask", "disable"],
+  },
+  "connectors.browser.enabled": {
+    label: "Browser connector",
+    hint: "Let the web app fetch pages server-side (no CORS limits).",
+    more: "Off by default. browser__fetch runs on this server and returns page text into chat.",
+  },
+  "connectors.browser.policy": {
+    label: "Fetch policy",
+    hint: "auto_approve fetches without asking, ask shows an approval card first.",
+    more: "Desktop vocabulary (ToolPolicy in connector_state.rs): auto_approve / ask / disable.",
+    choices: ["auto_approve", "ask", "disable"],
+  },
+  "connectors.approvals.timeoutSec": {
+    label: "Approval timeout (seconds)",
+    hint: "How long an ask approval waits for an answer before it is denied.",
+    more: "Applies everywhere approvals fire: web app tool calls, the CLI tool loop, and skill scripts. Not browser-specific.",
+  },
+  "skills.enabled": {
+    label: "Lumo skills",
+    hint: "Pull your Proton skill bundles and offer them as skill tools.",
+    more: 'Off by default. Skills are synced from your account, decrypted, and executed locally (subject to the bash policy; "ask" prompts you in the web app dock).',
+  },
+  "skills.syncIntervalSec": {
+    label: "Sync interval (seconds)",
+    hint: "How often the sync service polls Proton for skill changes.",
+  },
+  "webapp.schedules.enabled": {
+    label: "Scheduled tasks",
+    hint: "Run schedules server-side via this server's Lumo session, even when the app is closed.",
+    more: "Off by default. The web app edits the timings; lumo_box books and executes the runs itself and reports history back. Scheduled runs mark connectors read-only. Needs a logged-in session on /auth.",
+  },
+  "webapp.schedules.maxConcurrency": {
+    label: "Max concurrent runs",
+    hint: "How many scheduled runs may execute at the same time.",
+    more: "Additional due runs wait until a slot frees up. Keep low — each run consumes Lumo request quota.",
+  },
   "commands.wakeword": {
     label: "Wakeword",
     hint: "Spoken prefix instead of a slash, so voice clients do not steal /help.",
-    more: 'For Assist and other clients that already own slash commands. "tamer help" runs /help. Case-insensitive. Leave empty to disable the spoken form.',
-    examples: sample("tamer"),
+    more: 'For Assist and other clients that already own slash commands. "lumo_box help" runs /help. Case-insensitive. Leave empty to disable the spoken form.',
+    examples: sample("lumo_box"),
   },
   "server.host": {
     label: "Listen address",
     hint: "127.0.0.1 = this machine only. 0.0.0.0 = reachable from other devices.",
-    more: "With 0.0.0.0, other devices can use the API with the API key and open these pages after unlocking them with the API key. Use a long random key. The Docker image overrides this with LUMO_TAMER_HOST=0.0.0.0 so the published port works. Needs a restart.",
+    more: "With 0.0.0.0, other devices can use the API with the API key and open these pages after unlocking them with the API key. Use a long random key. The Docker image overrides this with BOX_HOST=0.0.0.0 so the published port works. Needs a restart.",
+  },
+  "server.behindProxy": {
+    label: "Behind reverse proxy",
+    hint: "Enable only when your own proxy forwards the real client address.",
+    more: "When on, rate limiting keys clients by the leftmost X-Forwarded-For entry instead of the socket address — necessary behind a reverse proxy (otherwise one attacker can exhaust the limits for everyone), dangerous when the header is not actually controlled by your proxy. Off = the header is ignored, forging it changes nothing. Needs a restart.",
   },
   "server.port": {
     label: "Listen port",
     hint: "TCP port this process listens on. Changing this does not update docker-compose.yml.",
     more: "The published Docker port is set in compose, not here. If you change this, also change the host mapping or the process will listen on a port nothing forwards.",
+  },
+  "server.apiHttp.enabled": {
+    label: "Plain-HTTP API listener",
+    hint: "Opens a second listener WITHOUT TLS, for clients that reject the self-signed cert (Home Assistant).",
+    more: "Useful only while the main listener serves https: browsers need https (WebCrypto secure context); API clients validate certificates and reject the self-signed one — point those at this port instead. Only protect it at the network layer: this port speaks plain http, so the API key travels unencrypted to whoever can reach it. Needs a restart.",
+  },
+  "server.apiPort": {
+    label: "Plain-HTTP API port",
+    hint: "Port of the plain-HTTP listener. 3004 matches the published Docker port. 0 = off. Needs a restart.",
+    more: "The Docker compose publishes 3004 permanently; 0 keeps it dead (nothing listens). Non-Docker users pick any free port. Opened only while the main listener serves https.",
+  },
+  "server.tls.enabled": {
+    label: "TLS (https)",
+    hint: "auto = https when other devices can reach the box; on/off force it.",
+    choices: ["auto", "on", "off"],
+    more: "The web app encrypts end-to-end in the browser with WebCrypto, which only exists in secure contexts (https or localhost): plain http on a LAN IP shows its Unsupported-browser page on every remote device. auto (default) serves https only when the listen host is not loopback, so local CLI/API clients keep using http://localhost. With no cert files configured, a self-signed certificate is generated on first start — browsers ask once to proceed. Needs a restart.",
+  },
+  "server.tls.certFile": {
+    label: "TLS certificate file",
+    hint: "PEM certificate to serve. Empty = self-signed.",
+    more: "Point at your own CA-issued certificate (step-ca, Caddy, pfSense, ...) together with the key file; both empty = a self-signed certificate is generated and kept next to the box's data. Needs a restart.",
+  },
+  "server.tls.keyFile": {
+    label: "TLS key file",
+    hint: "PEM private key matching the certificate. Empty = self-signed.",
+    more: "Must match the certificate file. Needs a restart.",
   },
   "server.apiKey": {
     label: "API key",
@@ -538,14 +736,25 @@ const COPY: Record<string, FieldCopy> = {
     more: "Clients send Authorization: Bearer <key>. This page never displays the current value. Saving with the field empty keeps the existing key. To read it, open config.yaml on the host.",
     kind: "secret",
   },
+  "server.queueConcurrency": {
+    label: "Parallel completions",
+    hint: "How many completions may run at once (capacity). Not the pacing delay between dispatches — that is Timing > Pacing.",
+    more: "Conversations keep their turn order. Stateless requests without a conversation (e.g. OpenCode) share this pool. The pacing layer still spaces dispatches; this only bounds how many streams overlap upstream.",
+  },
+  "server.pacing.concurrency": {
+    label: "Pacing concurrency mode",
+    hint: "How SIMULTANEOUS callers share the pace budget: staggered queues them one interval apart; parallel lets each pay only its own human pause.",
+    more: "parallel fits agent fan-outs (several subagents firing at once): every agent costs one pace, not its queue position times the interval. staggered spreads dispatches strictly and is the safer default against traffic-pattern detection. Not a capacity limit — see Parallel completions in Server > General.",
+    choices: ["staggered", "parallel"],
+  },
   "server.apiModelName": {
-    label: "Default model name",
-    hint: "Name echoed on /v1/models and in replies when a request omits model.",
+    label: "Default model name (cosmetic)",
+    hint: "Just the name echoed in replies when a request omits model. Does NOT pick which Lumo answers — that is the default model tier below.",
     more: "Cosmetic. It does not pick the Proton tier. The tier comes from the request model, extraModels, or defaultModelTier.",
   },
   "server.defaultModelTier": {
     label: "Default model tier",
-    hint: "Real Lumo tier when the client omits model: auto (Proton picks), lumo-lite, lumo-max, or apertus-15.",
+    hint: "The REAL Lumo tier when the client omits model: auto (Proton picks), lumo-lite, lumo-max, or apertus-15.",
     more: "Used only when the request has no model (or an empty one). auto is the Proton website behaviour. Must be auto, or a name that is also in allowedModels.",
     choices: MODEL_TIERS,
   },
@@ -787,7 +996,7 @@ const COPY: Record<string, FieldCopy> = {
   "server.compaction.enabled": {
     label: "Context compaction",
     hint: "Stub old tool results in re-sent histories to a one-line header.",
-    more: "Agent sessions re-send the whole conversation on every request, and old tool outputs dominate the prompt. Once stubbed, older results stop costing input tokens. The recent window stays byte-identical; nothing persisted or synced is touched. Off by default.",
+    more: "Agent sessions re-send the whole conversation on every request, and old tool outputs dominate the prompt. Once stubbed, older results stop costing input tokens. The recent window stays byte-identical; nothing persisted or synced is touched. On by default.",
   },
   "server.compaction.keepRecentTurns": {
     label: "Recent window (turns)",
@@ -799,15 +1008,63 @@ const COPY: Record<string, FieldCopy> = {
     hint: "Tool results shorter than this are left alone; a stub saves nothing there.",
     examples: sample("1000"),
   },
+  "server.images.enabled": {
+    label: "Image input",
+    hint: "Accept images (image_url / input_image parts) in requests. On by default.",
+    more: "Off: requests containing images are rejected with HTTP 400. Images ride to Lumo end-to-end encrypted like text. See docs/images.md.",
+  },
+  "server.images.maxImageSize": {
+    label: "Max image size",
+    hint: "Max size of a single decoded image. Lumo's web client downsizes uploads to ~1MB.",
+    examples: sample("4mb"),
+  },
+  "server.images.maxImagesPerRequest": {
+    label: "Max images per request",
+    hint: "Images beyond this are dropped from the history (same as Lumo's web client).",
+    examples: sample("10"),
+  },
+  "server.images.allowRemoteUrls": {
+    label: "Fetch remote image URLs",
+    hint: "Download http(s) image URLs server-side. Off by default: any API-key holder could make this fetch arbitrary hosts.",
+  },
+  "server.images.enableDescribeImageTool": {
+    label: "Advertise describe_image",
+    hint: "Advertise Lumo's native describe_image tool when a request carries images. On by default.",
+    more: "lumo and lumo-lite read images directly, but lumo-max only sees them through describe_image: with it off, lumo-max answers that no image came through.",
+  },
+  "server.terse.enabled": {
+    label: "Terse replies",
+    hint: "Append a short instruction that keeps replies concise, saving tokens. On by default.",
+    more: "Mirrors Lumo Code's /terse for the API and our CLI. A few tokens, only on qualifying requests.",
+  },
+  "server.terse.appliesTo": {
+    label: "Apply to",
+    hint: "agentic = only when the client brings its own tools (agents like OpenCode); their many turns burn the output cap. no-system = only when the client sends no system prompt (voice assistants, scripts, our CLI). always = every request (may conflict with client verbosity rules).",
+    choices: ["agentic", "no-system", "always"],
+  },
+  "server.terse.prompt": {
+    label: "Terse instruction",
+    hint: "The standing instruction appended when terse is active. Keep it short — it rides every qualifying request.",
+  },
   "server.enableWebSearch": {
     label: "Native web search",
-    hint: "Lumo native web_search, weather, stock, crypto. Off so Lumo does not search unless you turn it on. On matches the Lumo website.",
-    more: "On: Lumo may call native web_search / weather / stock / crypto like the website. That mixes with custom tools and is a common source of misrouted calls. Off unless you want those extras.",
+    hint: "Lumo native web_search, weather, stock, crypto. On by default; the model decides per request whether to search.",
+    more: "On: Lumo may call native web_search / weather / stock / crypto like the website — tools ride every request and the toggle is the single budget control (no per-message intent gating). That mixes with custom tools and can cause misrouted calls; set false to keep Lumo off the open web.",
   },
   "server.enableImageTools": {
     label: "Native image tools",
-    hint: "Lumo generate_image, edit_image, describe_image. Off by default. Uses your Lumo image allowance.",
-    more: "On: Lumo can create and edit images like the website. Generated images are decrypted in the proxy and streamed as markdown data URLs (![lumo:<id>](data:image/png;base64,...)); sending that message back lets Lumo edit the image. Raise the max request body for follow-ups.",
+    hint: "Lumo generate_image, edit_image, describe_image. On by default. Uses your Lumo image allowance.",
+    more: "On: image tools ride every real user request like the Lumo website — the MODEL decides whether to call them, no keyword gating. Only helper requests (title/summary) and runaway agent tool loops (see imageToolsLoopCap) are excluded. Generated images are decrypted in the proxy and streamed as markdown data URLs (![lumo:<id>](data:image/png;base64,...)); sending that message back lets Lumo edit the image. Raise the max request body for follow-ups. Off = no image tools advertised at all, image spending stays zero.",
+  },
+  "server.imagesDelivery": {
+    label: "Image delivery",
+    hint: "How generated images reach the client: file-path reference or inline base64 data URL.",
+    more: 'reference (default): the client gets "![lumo:<id>](file://...)" — a few tokens; the bytes live in a temp file and are reloaded when the history comes back. data-url: inline base64 markdown, for clients that render images straight from the message text. Agents (OpenCode) should keep reference: inline base64 sits in their history token accounting forever.',
+  },
+  "server.imageToolsLoopCap": {
+    label: "Image loop cap",
+    hint: "Max images generated in one agent tool loop before the tools are withdrawn. Default 3.",
+    more: "Agent clients run many requests per user message; without a cap a confused loop can burn your whole image allowance generating pictures nobody asked for. Once the assistant turns after the last real user message carry this many images, image tools are no longer advertised until the next user message. Analyzing, describing, and comparing stay possible below the cap. 0 DISABLES the guard (unlimited).",
   },
   "server.customTools.enabled": {
     label: "Honor client tools",
@@ -816,14 +1073,20 @@ const COPY: Record<string, FieldCopy> = {
   },
   "server.promptTokenEstimation": {
     label: "Token estimation (Beta)",
-    hint: "Estimates input tokens for OpenCode compaction. Proton does not report them. Experimental — may be inaccurate.",
-    more: `auto is ${TOKEN_ESTIMATE.NAIVE_BYTES_PER_TOKEN} bytes/token scaled by ${TOKEN_ESTIMATE.AUTO_CALIBRATION} (the calibrated Lumo baseline; 1.0 here equals the previously recommended 0.3 on the old scale). Factor 1.0 is that value. off: prompt_tokens=0. A number is a raw chars-per-token divisor without ${TOKEN_ESTIMATE.AUTO_CALIBRATION}.`,
+    hint: "Falls back to an estimate for OpenCode compaction when a usage chunk carries no real prompt_tokens. Proton usually reports them now.",
+    more: `auto is ${TOKEN_ESTIMATE.NAIVE_BYTES_PER_TOKEN} bytes/token scaled by ${TOKEN_ESTIMATE.AUTO_CALIBRATION} (the calibrated Lumo baseline; 1.0 here equals the previously recommended 0.3 on the old scale). Factor 1.0 is that value. off: prompt_tokens=0 when no real value exists. A number is a raw chars-per-token divisor without ${TOKEN_ESTIMATE.AUTO_CALIBRATION}.`,
     choices: ["auto", "off"],
   },
   "server.promptTokenEstimationFactor": {
     label: "Token estimation factor (Beta)",
     hint: "Multiplier on the auto estimate. 1.0 = the calibrated default, below 1 counts fewer tokens, above 1 counts more.",
     more: "Only used when Token estimation is auto. 0.9 = 90% of the estimate (compaction later). 1.1 = 110% (compaction sooner). 1.0 matches the compaction timing previously achieved with 0.3 on the old (x1.45) scale.",
+  },
+  "server.clientType": {
+    label: "Lumo client type",
+    hint: "Identity sent as lumo.client_type on chat completions. lumo_desktop mirrors the desktop shell, frontend a plain browser.",
+    more: "The upstream builder reports lumo_desktop inside the desktop shell and frontend in a browser; headers stay web-lumo either way. Switch to frontend if server-side treatment of desktop clients (quota category, prompt expectations) looks different in logs.",
+    choices: ["frontend", "lumo_desktop", "lumo_mail"],
   },
   "server.customTools.prefix": {
     label: "Custom tool prefix",
@@ -835,6 +1098,13 @@ const COPY: Record<string, FieldCopy> = {
     label: "Instruction template (Handlebars)",
     hint: "Handlebars glue that assembles the other instruction blocks. Edit forTools / fallback instead.",
     more: "Handlebars: {{var}}, {{#if var}}…{{/if}}. Variables: tools, clientInstructions, forTools, fallback, prefix. Wrong braces here break every request. Change the blocks below, not this glue.",
+  },
+  // CLI template has different variables than the server template — never
+  // inherit the server copy via SUFFIX_ALIAS.
+  "cli.instructions.template": {
+    label: "Instruction template (Handlebars)",
+    hint: "Handlebars glue that assembles the CLI instruction blocks. Edit forLocalActions instead.",
+    more: "Handlebars: {{var}}, {{#if var}}…{{/if}}. Variables: localActions, forLocalActions, executors. Wrong braces here break every CLI request. Change the blocks below, not this glue.",
   },
   "server.instructions.replacePatterns": {
     label: "Client-prompt replacements",
@@ -863,19 +1133,31 @@ const COPY: Record<string, FieldCopy> = {
     hint: "Append the Home Assistant instruction pack to the tool-call protocol.",
     more: "When on, the prompt below is appended to forTools/forToolsCompact whenever custom tools are active. Use this instead of editing the base protocol.",
   },
+  "server.customTools.native.instructions.modules.homeAssistant.enabled": {
+    label: "Home Assistant instructions (native)",
+    hint: "Append the Home Assistant knowledge pack in native tool mode.",
+    more: "Native tool calls carry the protocol in the schema, so the native prompt holds domain and workflow knowledge only. The legacy text above never leaks into native mode.",
+  },
   "server.customTools.modules.homeAssistant.prompt": {
     label: "Home Assistant instruction text",
     hint: "HA proxy-tool nesting and workflow hints. Sent only while the toggle above is on.",
+  },
+  "server.customTools.native.instructions.modules.homeAssistant.prompt": {
+    label: "Home Assistant instruction text (native)",
+    hint: "HA workflow hints for native tool mode. Sent only while the toggle above is on.",
+    more: "The schema carries the protocol in native mode; keep HA nesting examples in the legacy prompt and workflow knowledge here.",
   },
   "server.instructions.forToolsCompact": {
     label: "Tool-call protocol (follow-ups)",
     hint: "Shorter protocol on follow-up turns. Copy any HA nesting you added to the first-turn block.",
     more: "Follow-up turns. Tool schemas are still sent in full; this is only the reminder. If you customized forTools, copy the same nesting rules here.",
   },
+  // Legacy transport only: hidden in native mode (native always uses a
+  // genuine system message — see resolveInjectInto in request-prep.ts).
   "server.instructions.injectInto": {
     label: "Where to inject instructions",
-    hint: "Where to inject instructions when there are no client tools. With tools the proxy always uses last.",
-    more: "first: cheaper, may be forgotten in long chats. last: attached to every turn (website behaviour, more tokens). Ignored when the request includes tools[] — those always inject last so the protocol cannot fall out of the window.",
+    hint: "Legacy transport: user-turn injection point (first or last). Native mode always uses a real system message — no toggle.",
+    more: 'first: cheaper, may be forgotten in long chats. last: attached to every turn (website behaviour, more tokens). Only used in legacy custom-tools mode or for requests without client tools; native-mode requests always send instructions as role:"system".',
     choices: INJECT_INTO,
   },
   "server.instructions.forJsonFormat": {
@@ -909,7 +1191,7 @@ const COPY: Record<string, FieldCopy> = {
   },
   "cli.log.filePath": {
     label: "CLI log file",
-    hint: "CLI log file when destination is file. Relative to LUMO_HOME.",
+    hint: "CLI log file when destination is file. Relative to BOX_HOME.",
   },
   "cli.enableWebSearch": {
     label: "CLI native web search",
@@ -919,10 +1201,14 @@ const COPY: Record<string, FieldCopy> = {
     label: "CLI native image tools",
     hint: "Native image generation/editing in the CLI. Same as the server toggle.",
   },
+  "cli.imageToolsLoopCap": {
+    label: "CLI image loop cap",
+    hint: "Max images per agent tool loop before tools are withdrawn. Same as the server setting.",
+  },
   "cli.localActions.enabled": {
     label: "Run local code blocks",
     hint: "Let the CLI run bash/read/edit/create blocks on this machine. Confirmations still apply.",
-    more: "Desktop tamer CLI only, not the API server. When on, fenced bash/python/read/edit/create in the model output can run on this machine. You still get a confirm prompt except for ```read if fileReads is on.",
+    more: "Interactive lumo_box CLI only, not the API server or web app — those use connectors. When on, fenced bash/python/read/edit/create in the model output can run on this machine. You still get a confirm prompt except for ```read if fileReads is on.",
   },
   "cli.localActions.fileReads.enabled": {
     label: "Allow ```read without confirm",
@@ -978,20 +1264,6 @@ const PREFIX_COPY: Array<[string, FieldCopy]> = [
     },
   ],
   [
-    "auth.browser.",
-    {
-      hint: "Desktop window vs already-running Chrome (CDP). Prefer /auth on Docker.",
-      more: "Prefer /auth (login) on Docker/Portainer. Browser mode is for a machine with a display, or for a sidecar whose CDP URL you set below.",
-    },
-  ],
-  [
-    "auth.login.",
-    {
-      hint: "Go SRP binary and Drive-fallback headers if Lumo-scope hits CAPTCHA.",
-      more: "Used only for method login. App version / User-Agent mimic the Drive client so Proton is less likely to throw a CAPTCHA. Leave the shipped values unless Proton starts blocking them.",
-    },
-  ],
-  [
     "server.metrics.",
     {
       hint: "Prometheus /metrics. Off by default.",
@@ -1014,36 +1286,127 @@ export interface FieldDependency {
 }
 
 export const FIELD_DEPENDENCIES: Record<string, FieldDependency> = {
-  "auth.browser.launch": { parent: "auth.method", showValues: ["browser"] },
-  "auth.browser.userDataDir": {
-    parent: "auth.method",
-    showValues: ["browser"],
-  },
-  "auth.browser.cdpEndpoint": {
-    parent: "auth.method",
-    showValues: ["browser"],
-  },
-  "auth.login.binaryPath": { parent: "auth.method", showValues: ["login"] },
-  "auth.login.appVersion": { parent: "auth.method", showValues: ["login"] },
-  "auth.login.userAgent": { parent: "auth.method", showValues: ["login"] },
   "conversations.enableSync": {
     parent: "auth.method",
-    showValues: ["browser", "login"],
+    showValues: ["login"],
   },
   "conversations.projectName": {
     parent: "conversations.enableSync",
     showValues: [true],
   },
+  "server.apiHttp.enabled": {
+    parent: "server.tls.enabled",
+    showValues: ["auto", "on"],
+  },
+  "server.apiPort": {
+    parent: "server.apiHttp.enabled",
+    showValues: [true],
+  },
+  // Cert files are read only when TLS is actually on; "auto" counts —
+  // the typical Docker host is non-loopback, where auto serves https.
+  "server.tls.certFile": {
+    parent: "server.tls.enabled",
+    showValues: ["auto", "on"],
+  },
+  "server.tls.keyFile": {
+    parent: "server.tls.enabled",
+    showValues: ["auto", "on"],
+  },
   "server.customTools.prefix": {
     parent: "server.customTools.enabled",
     showValues: [true],
   },
+  // Tool-transport worlds: the mode toggle gates each world's fields.
+  // Legacy settings appear only in legacy mode, native only in native mode.
+  // injectInto is legacy-only: native always injects as a system message
+  // (resolveInjectInto in request-prep.ts) — hiding the toggle avoids
+  // suggesting a knob that does nothing in the default (native) world.
+  "server.instructions.injectInto": {
+    parent: "server.customTools.mode",
+    showValues: ["legacy"],
+  },
   "server.customTools.modules.homeAssistant.enabled": {
-    parent: "server.customTools.enabled",
-    showValues: [true],
+    parent: "server.customTools.mode",
+    showValues: ["legacy"],
   },
   "server.customTools.modules.homeAssistant.prompt": {
     parent: "server.customTools.modules.homeAssistant.enabled",
+    showValues: [true],
+  },
+  "server.customTools.recovery.bounceDanglingColon": {
+    parent: "server.customTools.mode",
+    showValues: ["legacy"],
+  },
+  "server.customTools.recovery.bounceNarration": {
+    parent: "server.customTools.mode",
+    showValues: ["legacy"],
+  },
+  "server.customTools.recovery.bounceBlankReply": {
+    parent: "server.customTools.mode",
+    showValues: ["legacy"],
+  },
+  "server.customTools.recovery.danglingColonMaxLength": {
+    parent: "server.customTools.mode",
+    showValues: ["legacy"],
+  },
+  "server.customTools.recovery.danglingColonLastLineMaxLength": {
+    parent: "server.customTools.mode",
+    showValues: ["legacy"],
+  },
+  "server.customTools.recovery.holdWindowChars": {
+    parent: "server.customTools.mode",
+    showValues: ["legacy"],
+  },
+  "server.customTools.routing.nativeTools": {
+    parent: "server.customTools.mode",
+    showValues: ["legacy"],
+  },
+  "server.customTools.native.instructions.modules.homeAssistant.enabled": {
+    parent: "server.customTools.mode",
+    showValues: ["native"],
+  },
+  "server.customTools.native.instructions.modules.homeAssistant.prompt": {
+    parent:
+      "server.customTools.native.instructions.modules.homeAssistant.enabled",
+    showValues: [true],
+  },
+
+  "connectors.filesystem.roots": {
+    parent: "connectors.filesystem.enabled",
+    showValues: [true],
+  },
+  "connectors.filesystem.read": {
+    parent: "connectors.filesystem.enabled",
+    showValues: [true],
+  },
+  "connectors.filesystem.write": {
+    parent: "connectors.filesystem.enabled",
+    showValues: [true],
+  },
+
+  "connectors.bash.policy": {
+    parent: "connectors.bash.enabled",
+    showValues: [true],
+  },
+  "connectors.browser.policy": {
+    parent: "connectors.browser.enabled",
+    showValues: [true],
+  },
+  // No single-parent gate fits: approvals also fire for the CLI tool loop
+  // and skill scripts, not just the web app (registry.ts consumers).
+  // "connectors.approvals.timeoutSec": { parent: "webapp.enabled", showValues: [true] },
+  "skills.syncIntervalSec": {
+    parent: "skills.enabled",
+    showValues: [true],
+  },
+  "webapp.schedules.enabled": {
+    parent: "webapp.enabled",
+    showValues: [true],
+  },
+  "webapp.upstream": { parent: "webapp.enabled", showValues: [true] },
+  "webapp.hostRewrite": { parent: "webapp.enabled", showValues: [true] },
+  "webapp.schedules.maxConcurrency": {
+    parent: "webapp.schedules.enabled",
     showValues: [true],
   },
   "server.compaction.keepRecentTurns": {
@@ -1152,22 +1515,8 @@ export const FIELD_DEPENDENCIES: Record<string, FieldDependency> = {
     parent: "server.pacing.burst.enabled",
     showValues: [true],
   },
-  "server.pacing.retry.maxAttempts": {
-    parent: "server.pacing.enabled",
-    showValues: [true],
-  },
-  "server.pacing.retry.initialDelayMs": {
-    parent: "server.pacing.enabled",
-    showValues: [true],
-  },
-  "server.pacing.retry.maxDelayMs": {
-    parent: "server.pacing.enabled",
-    showValues: [true],
-  },
-  "server.pacing.retry.jitterFraction": {
-    parent: "server.pacing.enabled",
-    showValues: [true],
-  },
+  // Retry backoff runs unconditionally (pacer.ts computeRetryDelay has no
+  // enabled check; postWithRetry reads it regardless of pacing.enabled).
   "server.pacing.noise.speedJitterFraction": {
     parent: "server.pacing.enabled",
     showValues: [true],
@@ -1187,6 +1536,69 @@ export const FIELD_DEPENDENCIES: Record<string, FieldDependency> = {
   "server.pacing.noise.intervalJitterFraction": {
     parent: "server.pacing.enabled",
     showValues: [true],
+  },
+  "server.pacing.readingPause.enabled": {
+    parent: "server.pacing.enabled",
+    showValues: [true],
+  },
+  "server.pacing.circadian.enabled": {
+    parent: "server.pacing.enabled",
+    showValues: [true],
+  },
+  "server.pacing.typingPause.enabled": {
+    parent: "server.pacing.enabled",
+    showValues: [true],
+  },
+  "server.pacing.processingPause.enabled": {
+    parent: "server.pacing.enabled",
+    showValues: [true],
+  },
+  "server.pacing.burst.enabled": {
+    parent: "server.pacing.enabled",
+    showValues: [true],
+  },
+  "server.pacing.concurrency": {
+    parent: "server.pacing.enabled",
+    showValues: [true],
+  },
+  "server.terse.appliesTo": {
+    parent: "server.terse.enabled",
+    showValues: [true],
+  },
+  "server.terse.prompt": {
+    parent: "server.terse.enabled",
+    showValues: [true],
+  },
+  "server.imageToolsLoopCap": {
+    parent: "server.enableImageTools",
+    showValues: [true],
+  },
+  "server.imagesDelivery": {
+    parent: "server.enableImageTools",
+    showValues: [true],
+  },
+  // No cli.imageToolsLoopCap exists — the CLI has no runaway-loop guard
+  // knob; the server cap covers stateless lanes.
+  "cli.localActions.executors.bash": {
+    parent: "cli.localActions.enabled",
+    showValues: [true],
+  },
+  "cli.localActions.executors.python": {
+    parent: "cli.localActions.enabled",
+    showValues: [true],
+  },
+  "cli.localActions.executors.sh": {
+    parent: "cli.localActions.enabled",
+    showValues: [true],
+  },
+  // filePath only on the file-target branch (logger.ts getTransport).
+  "log.filePath": { parent: "log.target", showValues: ["file"] },
+  "cli.log.filePath": { parent: "cli.log.target", showValues: ["file"] },
+  // databasePath feeds the primary store only; with the fallback store on
+  // (default) the polyfill never loads (conversations/init.ts).
+  "conversations.databasePath": {
+    parent: "conversations.useFallbackStore",
+    showValues: [false],
   },
   "cli.localActions.fileReads.enabled": {
     parent: "cli.localActions.enabled",
@@ -1305,18 +1717,40 @@ export function fieldCategory(path: string): string {
   // Rule: parents with sub-categories keep no fields of their own.
   if (path.startsWith("server.customTools.modules.homeAssistant"))
     return "promptsGeneral";
+  if (
+    path.startsWith(
+      "server.customTools.native.instructions.modules.homeAssistant",
+    )
+  )
+    return "promptsGeneral";
   if (path.startsWith("server.customTools.recovery.")) return "recovery";
   if (path.startsWith("server.customTools.routing.")) return "routing";
+  // The transport switch lives with its worlds (native/legacy modules),
+  // not among host/port plumbing.
+  if (path === "server.customTools.mode") return "toolsTransport";
   if (
     path === "server.customTools.enabled" ||
     path === "server.customTools.prefix"
   )
     return "toolsGeneral";
-  if (path === "server.enableWebSearch" || path === "server.enableImageTools")
+  if (
+    path === "server.enableWebSearch" ||
+    path === "server.enableImageTools" ||
+    path === "server.imageToolsLoopCap" ||
+    path === "server.imagesDelivery"
+  )
     return "toolsGeneral";
   if (path.startsWith("server.metrics.")) return "metrics";
+  if (path.startsWith("webapp.schedules.")) return "webappSchedules";
+  if (path.startsWith("webapp.")) return "webappGeneral";
+  if (path.startsWith("connectors.filesystem.")) return "connectorsFilesystem";
+  if (path.startsWith("connectors.bash.")) return "connectorsBash";
+  if (path.startsWith("connectors.approvals.")) return "connectorsApprovals";
+  if (path.startsWith("connectors.browser.")) return "connectorsBrowser";
   if (path.startsWith("server.compaction.")) return "compaction";
   if (path.startsWith("server.reasoning.")) return "reasoning";
+  if (path.startsWith("server.terse.")) return "terse";
+  if (path.startsWith("skills.")) return "skillsGeneral";
   if (
     path === "server.apiModelName" ||
     path === "server.defaultModelTier" ||
@@ -1336,11 +1770,13 @@ export function fieldCategory(path: string): string {
 
   // Expert internals — things a normal user should never need to touch.
   if (path.startsWith("auth.vault.")) return "expertVault";
-  if (path.startsWith("auth.login.")) return "expertLogin";
-  if (path.startsWith("auth.browser.")) return "expertBrowser";
   if (path.startsWith("test.")) return "expertMock";
-  if (path.endsWith(".template") || path.includes("replacePatterns"))
+  // cli.instructions.template must NOT hit this rule — the CLI branch
+  // below claims it first with its own variable docs. replacePatterns
+  // stays with its template, not in expert.
+  if (path.endsWith(".template") && !path.startsWith("cli.instructions."))
     return "expertTemplates";
+  if (path === "server.instructions.replacePatterns") return "promptsGeneral";
   if (path === "log.dumpApiPath") return "expertDump";
   if (path.startsWith("server.promptTokenEstimation"))
     return "expertCompaction";

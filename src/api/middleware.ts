@@ -6,6 +6,9 @@ import { clientIp, createAttemptGate } from "./attempt-limit.js";
 import {
   hasValidBearer,
   hasValidUiSession,
+  readCookie,
+  revokeUiSession,
+  UI_SESSION_COOKIE,
   isCrossSiteWrite,
   isLocalRequest,
   safeEqual,
@@ -13,6 +16,7 @@ import {
   uiSessionClearCookie,
   uiSessionCookie,
 } from "./access.js";
+import { isWebappSurfacePath } from "./routes/webapp.js";
 
 function isOpenUiPath(path: string): boolean {
   return (
@@ -26,6 +30,7 @@ function isOpenUiPath(path: string): boolean {
     path === "/v1/config/import" ||
     path === "/v1/restart" ||
     path === "/v1/update" ||
+    path === "/v1/shutdown" ||
     path === "/logs" ||
     path === "/v1/logs"
   );
@@ -48,11 +53,69 @@ function wantsHtml(req: Request): boolean {
 }
 
 /**
+ * Clickjacking/plugin-embedding protection on box-owned paths (audit F7).
+ * Deliberately minimal — frame-ancestors/object-src only: the box's own
+ * pages (signin holding page, config editor) use inline scripts, so a
+ * stricter script-src would break them. Proxied webapp paths keep the
+ * upstream document semantics (full CSP strategy is tracked separately).
+ */
+export function setupBoxHeadersMiddleware(
+  isWebappPath: (path: string) => boolean = isWebappSurfacePath,
+): RequestHandler {
+  return (req, res, next) => {
+    if (!isWebappPath(req.path)) {
+      res.setHeader("X-Frame-Options", "DENY");
+      res.setHeader(
+        "Content-Security-Policy",
+        "frame-ancestors 'none'; object-src 'none'",
+      );
+    }
+    next();
+  };
+}
+
+/**
+ * Cheap header-only gate mounted BEFORE the body parsers (audit F10):
+ * anything the full auth middleware would reject outright must not buffer
+ * up to bodyLimit bytes first. Mirrors setupAuthMiddleware's decision inputs
+ * — never stricter: every request it admits unconditionally (login/logout,
+ * local, session-carriers, valid Bearer, UI/webapp paths) passes through and
+ * gets the real verdict from setupAuthMiddleware afterwards.
+ */
+export function setupPreAuthBodyGate(
+  apiKey: string,
+  webappPath: (path: string) => boolean = isWebappSurfacePath,
+): RequestHandler {
+  return (req, res, next) => {
+    if (req.path === UI_LOGIN_PATH || req.path === UI_LOGOUT_PATH)
+      return next();
+    if (webappPath(req.path)) return next();
+    // Navigation clicks (GET+HTML) carry no body worth guarding; the full
+    // middleware keeps serving them the redirect flow.
+    if (wantsHtml(req)) return next();
+    if (hasValidBearer(req, apiKey)) return next();
+    // Carries a session cookie or comes from this machine: the full
+    // middleware decides; those bodies belong to UI pages, not the API.
+    if (isLocalRequest(req) || readCookie(req, UI_SESSION_COOKIE) !== undefined)
+      return next();
+    getMetrics()?.authFailuresTotal.inc();
+    return res.status(401).json({ error: "Invalid API key" });
+  };
+}
+
+/**
  * API routes need the Bearer key. UI routes (/config, /auth, /logs, /health,
  * /metrics, restart, update) are open from this machine only, or to a browser
  * unlocked with the API key at /ui-login. See ./access.ts.
+ *
+ * Proxied web app paths (webapp.enabled) use that same gate: the page
+ * carries its own Proton session, but the tunnel must not be open to the
+ * network. The path predicate is injectable for tests.
  */
-export function setupAuthMiddleware(apiKey: string): RequestHandler {
+export function setupAuthMiddleware(
+  apiKey: string,
+  webappPath: (path: string) => boolean = isWebappSurfacePath,
+): RequestHandler {
   return (req, res, next) => {
     if (req.path === UI_LOGIN_PATH || req.path === UI_LOGOUT_PATH) {
       if (isCrossSiteWrite(req)) {
@@ -61,12 +124,31 @@ export function setupAuthMiddleware(apiKey: string): RequestHandler {
       return next();
     }
 
+    if (webappPath(req.path)) {
+      if (isCrossSiteWrite(req)) {
+        return res.status(403).json({ error: "Cross-site request blocked" });
+      }
+      if (isLocalRequest(req) || hasValidUiSession(req)) {
+        return next();
+      }
+      getMetrics()?.authFailuresTotal.inc();
+      if (wantsHtml(req)) {
+        return res.redirect(
+          302,
+          `${UI_LOGIN_PATH}?next=${encodeURIComponent(req.originalUrl)}`,
+        );
+      }
+      return res.status(401).json({
+        error: `This page only opens from this machine. From another device, unlock it with the API key at ${UI_LOGIN_PATH}.`,
+      });
+    }
+
     if (hasValidBearer(req, apiKey)) {
       return next();
     }
 
     if (isOpenUiPath(req.path)) {
-      if (isLocalRequest(req) || hasValidUiSession(req, apiKey)) {
+      if (isLocalRequest(req) || hasValidUiSession(req)) {
         if (isCrossSiteWrite(req)) {
           logger.warn(
             { path: req.path, origin: req.headers.origin },
@@ -89,6 +171,11 @@ export function setupAuthMiddleware(apiKey: string): RequestHandler {
     }
 
     getMetrics()?.authFailuresTotal.inc();
+    // A browser hitting an unknown path (e.g. "/") deserves the UI, not
+    // a JSON auth error. /config chains to /ui-login for remote devices.
+    if (wantsHtml(req)) {
+      return res.redirect(302, "/config");
+    }
     return res.status(401).json({ error: "Invalid API key" });
   };
 }
@@ -103,7 +190,7 @@ function escapeHtml(value: string): string {
 function uiLoginPage(next: string, error?: string): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Unlock lumo-tamer</title>
+<title>Unlock lumo-box</title>
 <style>
 :root { color-scheme: light dark; }
 body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 16px; box-sizing: border-box; }
@@ -114,8 +201,8 @@ input, button { font: inherit; padding: 0.6rem 0.75rem; border-radius: 6px; }
 .err { color: #d33; opacity: 1; }
 </style></head>
 <body><form method="post" action="${UI_LOGIN_PATH}">
-<h1>Unlock lumo-tamer</h1>
-<p>This page is only open from the machine running lumo-tamer. Enter the server API key to use it from this device.</p>
+<h1>Unlock lumo-box</h1>
+<p>This page is only open from the machine running lumo-box. Enter the server API key to use it from this device.</p>
 ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
 <input type="password" name="key" autocomplete="current-password" placeholder="API key" required autofocus>
 <input type="hidden" name="next" value="${escapeHtml(next)}">
@@ -151,13 +238,15 @@ export function createUiLoginRouter(apiKey: string): Router {
       return;
     }
     allowAttempt.success(clientIp(req));
-    res.setHeader("Set-Cookie", uiSessionCookie(apiKey, req.secure));
+    res.setHeader("Set-Cookie", uiSessionCookie(req.secure));
     res.redirect(303, next);
   });
 
-  // Idempotent: clears the UI session cookie so the next page load asks
-  // for the API key again.
-  router.post(UI_LOGOUT_PATH, (_req, res) => {
+  // Idempotent: revokes the server-side session (the token dies, even if
+  // the cookie was copied) and clears the cookie so the next page load
+  // asks for the API key again.
+  router.post(UI_LOGOUT_PATH, (req, res) => {
+    revokeUiSession(readCookie(req, UI_SESSION_COOKIE));
     res.setHeader("Set-Cookie", uiSessionClearCookie());
     res.redirect(303, UI_LOGIN_PATH);
   });
@@ -174,7 +263,9 @@ export function setupReadyMiddleware(isReady: () => boolean): RequestHandler {
       req.path === "/v1/models" ||
       req.path === "/v1/restart" ||
       req.path === "/v1/update" ||
-      req.path.startsWith("/v1/models/")
+      req.path === "/v1/shutdown" ||
+      req.path.startsWith("/v1/models/") ||
+      isWebappSurfacePath(req.path)
     ) {
       return next();
     }

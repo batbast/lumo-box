@@ -10,17 +10,19 @@ import {
 } from "../../images.js";
 import {
   sendInvalidRequest,
-  sendServerError,
-  isAuthError,
-  sendAuthRequired,
+  respondToRouteError,
 } from "../../error-handler.js";
 import {
   conversationIdFromClient,
   conversationIdFromUserField,
+  resolveProjectName,
   invalidModelOrEffort,
+  isAgentInternalTitleRequest,
+  resolveRouteConversation,
   isUserishMessage,
   persistInboundTurns,
   tryPrepareTools,
+  augmentWithSkillTools,
 } from "../../request-prep.js";
 
 import type { ConversationId } from "../../../conversations/index.js";
@@ -61,7 +63,7 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
         );
       }
 
-      const conversationId =
+      let conversationId =
         conversationIdFromResponsesRequest(request) ??
         (request.previous_response_id || undefined) ??
         conversationIdFromUserField(request.user);
@@ -125,6 +127,20 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
         throw error;
       }
 
+      // ===== Resolve the conversation (see resolveRouteConversation) =====
+      const firstUserTurn = turns.find((t) => t.role === "user");
+      conversationId = resolveRouteConversation(
+        typeof request.user === "string" ? request.user : undefined,
+        req,
+        firstUserTurn?.content,
+        conversationId,
+      );
+      if (!conversationId && isAgentInternalTitleRequest(firstUserTurn?.content)) {
+        logger.debug(
+          "Agent-internal title request detected — running stateless",
+        );
+      }
+
       // ===== Build instructions (injected in LumoClient, not persisted) =====
       const prepared = tryPrepareTools(
         request.tools,
@@ -141,10 +157,27 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
           "invalid_tool_choice",
         );
       }
-      request.tools = prepared.prepared.tools;
-      const { instructions, injectInto } = prepared.prepared;
+      // Server-executed skill tools: appended AFTER the client-tool prep so
+      // they also fire on client-less native requests. The schemas ride the
+      // clientTools wire channel; calls come back in result.clientToolCalls
+      // and are executed + looped inside handleRequest.
+      const augmented = augmentWithSkillTools(
+        prepared.prepared,
+        deps.skillRuntime,
+        request.instructions,
+      );
+      request.tools = augmented.tools;
+      const { instructions, injectInto } = augmented;
 
-      persistInboundTurns(deps, conversationId, turns);
+      // Per-request project routing (x-lumo-project), mirroring the
+      // chat-completions route.
+      const projectName = resolveProjectName(
+        typeof req.headers["x-lumo-project"] === "string"
+          ? (req.headers["x-lumo-project"] as string)
+          : undefined,
+      );
+
+      persistInboundTurns(deps, conversationId, turns, projectName);
 
       // ===== STEP 6: Add to queue and process =====
       await handleRequest(
@@ -157,11 +190,11 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
         request.stream ?? false,
         instructions,
         injectInto,
+        augmented.clientTools,
+        projectName,
       );
     } catch (error) {
-      logger.error("Error processing response:");
-      logger.error(error);
-      return sendServerError(res);
+      respondToRouteError(res, error);
     }
   });
 

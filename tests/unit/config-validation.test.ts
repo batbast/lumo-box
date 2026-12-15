@@ -26,3 +26,61 @@ describe("pacing config validation (zod refinements)", () => {
     ).toThrow(/longPauseMaxMs/);
   });
 });
+
+describe("tls.enabled legacy boolean migration", () => {
+  it("accepts the new auto/on/off enum", () => {
+    for (const enabled of ["auto", "on", "off"]) {
+      expect(
+        () => parseServerUserConfig({ server: { tls: { enabled } } }),
+        enabled,
+      ).not.toThrow();
+    }
+  });
+
+  it("coerces a legacy boolean instead of failing validation", () => {
+    expect(() =>
+      parseServerUserConfig({ server: { tls: { enabled: true } } }),
+    ).not.toThrow();
+    expect(() =>
+      parseServerUserConfig({ server: { tls: { enabled: false } } }),
+    ).not.toThrow();
+  });
+});
+
+describe("tool policy vocabulary migration (desktop gold standard)", () => {
+  it("migrates legacy auto/deny spellings to auto_approve/disable", () => {
+    // Legacy config.yaml still parses — the migration happens in
+    // loadMergedConfig/parseServerUserConfig before schema validation.
+    expect(() =>
+      parseServerUserConfig({
+        connectors: {
+          filesystem: { enabled: true, roots: ["/tmp"], read: "auto", write: "deny" },
+          bash: { enabled: true, policy: "auto" },
+          browser: { enabled: false, policy: "deny" },
+        },
+      }),
+    ).not.toThrow();
+  });
+
+  it("accepts the desktop vocabulary directly (auto_approve/ask/disable)", () => {
+    expect(() =>
+      parseServerUserConfig({
+        connectors: {
+          filesystem: { enabled: true, roots: ["/tmp"], read: "auto_approve", write: "disable" },
+          bash: { enabled: true, policy: "ask" },
+          browser: { enabled: false, policy: "auto_approve" },
+        },
+      }),
+    ).not.toThrow();
+  });
+
+  it("rejects unknown policy values (e.g. 'always' — not a ToolPolicy)", () => {
+    expect(() =>
+      parseServerUserConfig({
+        connectors: {
+          bash: { enabled: true, policy: "always" },
+        },
+      }),
+    ).toThrow();
+  });
+});

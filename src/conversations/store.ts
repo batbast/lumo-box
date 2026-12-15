@@ -9,8 +9,8 @@
  * - Sagas handle async operations (sync to server, load from IDB)
  *
  * Type mapping:
- * - lumo-tamer's Message -> upstream's Message (similar structure, different createdAt type)
- * - lumo-tamer's ConversationState -> upstream's Conversation + messages
+ * - lumo-box's Message -> upstream's Message (similar structure, different createdAt type)
+ * - lumo-box's ConversationState -> upstream's Conversation + messages
  */
 
 import { randomUUID } from "crypto";
@@ -21,13 +21,17 @@ import { getMetrics } from "../app/metrics.js";
 import type { AssistantMessageData, Turn } from "../lumo-client/types.js";
 
 import {
+  appendAssistantToolCallsImpl,
+  createFromTurnsImpl,
   effectiveSaveTitle,
   findAppendableMessages,
   lastMessageId,
+  persistableRole,
   semanticIdFor,
   serializeToolCall,
   turnsFromMessages,
 } from "./append-helpers.js";
+import { findOrCreateSpace } from "./spaces.js";
 import type {
   ConversationId,
   ConversationState,
@@ -62,7 +66,7 @@ import type {
 import { ConversationStatus, Role } from "@lumo/types.js";
 
 /**
- * Convert upstream Message to lumo-tamer Message
+ * Convert upstream Message to lumo-box Message
  *
  * @param semanticIdMap - Optional map of messageId -> semanticId for deduplication.
  *   If not provided or missing entry, falls back to hash of role+content.
@@ -86,7 +90,7 @@ function fromUpstreamMessage(
 }
 
 /**
- * Convert lumo-tamer ConversationState from upstream Conversation + messages
+ * Convert lumo-box ConversationState from upstream Conversation + messages
  *
  * @param semanticIdMap - Optional map of messageId -> semanticId for deduplication
  */
@@ -144,10 +148,13 @@ export class ConversationStore {
    */
   private semanticIdMap: Map<string, string> = new Map();
 
-  constructor(store: LumoStore, spaceId: SpaceId) {
+  private projectName: string | undefined;
+
+  constructor(store: LumoStore, spaceId: SpaceId, projectName?: string) {
     this.store = store;
     this.spaceId = spaceId;
-    logger.info({ spaceId }, "ConversationStore initialized");
+    this.projectName = projectName;
+    logger.info({ spaceId, projectName }, "ConversationStore initialized");
   }
 
   /**
@@ -155,6 +162,37 @@ export class ConversationStore {
    */
   setOnDirtyCallback(callback: () => void): void {
     this.onDirtyCallback = callback;
+    // Late registration reaches already-created project views too.
+    for (const view of this.projectViews.values()) {
+      view.setOnDirtyCallback(callback);
+    }
+  }
+
+  /** Lazily created per-project views over the SAME Redux store: each agent
+   * project (x-lumo-project header / opencode cwd) gets its own space, and
+   * new conversations started under that project land in it. Conversations
+   * already stored keep their original space — only new ones are placed. */
+  private projectViews = new Map<string, ConversationStore>();
+
+  forProject(projectName: string): ConversationStore {
+    if (this.projectName === projectName) return this;
+    const view = this.projectViews.get(projectName);
+    // Cached view is only valid while its space still exists in state —
+    // a reconcile pull may have deleted it (user removed it remotely).
+    if (view && this.spaceExists(view.spaceId)) return view;
+    const spaceId = findOrCreateSpace(this.store, projectName);
+    const fresh = new ConversationStore(this.store, spaceId, projectName);
+    if (this.onDirtyCallback) {
+      fresh.setOnDirtyCallback(this.onDirtyCallback);
+    }
+    this.projectViews.set(projectName, fresh);
+    return fresh;
+  }
+
+  /** Whether the space is still present (not reconciled away). */
+  private spaceExists(spaceId: SpaceId): boolean {
+    const state = this.store.getState() as { spaces?: Record<string, unknown> };
+    return Boolean(state.spaces?.[spaceId]);
   }
 
   /**
@@ -241,7 +279,8 @@ export class ConversationStore {
 
     for (const msg of newMessages) {
       const messageId = randomUUID();
-      const semanticId = semanticIdFor(msg.role, msg.content, msg.id);
+      const persistRole = persistableRole(msg.role);
+      const semanticId = semanticIdFor(persistRole, msg.content, msg.id);
 
       // Store semanticId in map for later retrieval
       this.semanticIdMap.set(messageId, semanticId);
@@ -252,7 +291,7 @@ export class ConversationStore {
           id: messageId,
           conversationId: id,
           createdAt: now.toISOString(),
-          role: msg.role,
+          role: persistRole,
           parentId,
           status: "succeeded",
         }),
@@ -267,7 +306,7 @@ export class ConversationStore {
             spaceId: this.spaceId,
             content: msg.content,
             status: "succeeded",
-            role: msg.role,
+            role: persistRole,
           }),
         );
       }
@@ -279,7 +318,7 @@ export class ConversationStore {
         id: messageId,
         conversationId: id,
         createdAt: now.toISOString(),
-        role: msg.role,
+        role: persistRole,
         parentId,
         status: "succeeded",
         content: msg.content,
@@ -408,14 +447,7 @@ export class ConversationStore {
     id: ConversationId,
     toolCalls: Array<{ name: string; arguments: string; call_id: string }>,
   ): void {
-    for (const tc of toolCalls) {
-      this.appendAssistantResponse(
-        id,
-        { content: serializeToolCall(tc) },
-        "succeeded",
-        tc.call_id,
-      );
-    }
+    appendAssistantToolCallsImpl(this, id, toolCalls);
   }
 
   /**
@@ -491,19 +523,10 @@ export class ConversationStore {
     turns: Turn[],
     title?: string,
   ): { conversationId: ConversationId; title: string } {
-    const effectiveTitle = effectiveSaveTitle(turns, title);
-    const conversationId = deterministicUUID(`save:${effectiveTitle}`);
-
-    this.getOrCreate(conversationId);
-    this.appendMessages(conversationId, turns);
-    this.setTitle(conversationId, effectiveTitle);
-
-    logger.info(
-      { conversationId, title: effectiveTitle, turnCount: turns.length },
-      "Created conversation from turns",
-    );
-
-    return { conversationId, title: effectiveTitle };
+    return createFromTurnsImpl(this, deterministicUUID, turns, title) as {
+      conversationId: ConversationId;
+      title: string;
+    };
   }
 
   /**

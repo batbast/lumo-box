@@ -42,18 +42,6 @@ export function getProviderConfig(): ProviderConfig {
     return configuredVault();
 }
 
-// Factory function type for creating browser provider (avoids circular import)
-type BrowserProviderFactory = (tokens: StoredTokens, config: ProviderConfig) => AuthProvider;
-
-// Will be set by browser.ts on import
-let browserProviderFactory: BrowserProviderFactory | null = null;
-
-/**
- * Register the browser provider factory (called by browser.ts)
- */
-export function registerBrowserProvider(factory: BrowserProviderFactory): void {
-    browserProviderFactory = factory;
-}
 
 export class AuthProvider implements IAuthProvider {
     readonly method: AuthMethod;
@@ -62,7 +50,7 @@ export class AuthProvider implements IAuthProvider {
 
     /**
      * Create an auth provider by loading tokens from vault.
-     * Returns BrowserAuthProvider for browser method, AuthProvider otherwise.
+     * Single implementation: tokens come from the vault regardless of how
      */
     static async create(): Promise<AuthProvider> {
         const config = getProviderConfig();
@@ -70,7 +58,7 @@ export class AuthProvider implements IAuthProvider {
         if (!existsSync(config.vaultPath)) {
             throw new Error(
                 `Vault not found: ${config.vaultPath}\n` +
-                'Run: tamer auth'
+                'Run: lumo_box auth'
             );
         }
 
@@ -80,17 +68,11 @@ export class AuthProvider implements IAuthProvider {
         if (!tokens.uid || !tokens.accessToken) {
             throw new Error(
                 'Token file missing uid or accessToken.\n' +
-                'Run: tamer auth'
+                'Run: lumo_box auth'
             );
         }
 
-        // Create appropriate provider
-        let provider: AuthProvider;
-        if (tokens.method === 'browser' && browserProviderFactory) {
-            provider = browserProviderFactory(tokens, config);
-        } else {
-            provider = new AuthProvider(tokens, config);
-        }
+        const provider = new AuthProvider(tokens, config);
 
         // Refresh if expired
         await provider.refreshIfNeeded();
@@ -111,7 +93,7 @@ export class AuthProvider implements IAuthProvider {
 
     constructor(tokens: StoredTokens, config: ProviderConfig) {
         this.tokens = tokens;
-        this.method = tokens.method || 'browser'; // Default for legacy vaults
+        this.method = tokens.method || 'login'; // Legacy vaults pre-date rclone
         this.config = config;
     }
 
@@ -139,7 +121,7 @@ export class AuthProvider implements IAuthProvider {
 
             if (hoursRemaining <= 0) {
                 status.warnings.push('Tokens have expired');
-                status.warnings.push('Run: tamer auth');
+                status.warnings.push('Run: lumo_box auth');
             } else if (hoursRemaining < 1) {
                 status.warnings.push(`Tokens expire in ${Math.round(hoursRemaining * 60)} minutes`);
                 status.valid = true;
@@ -276,7 +258,7 @@ export class AuthProvider implements IAuthProvider {
      * too when we obtained real Proton keys (Lumo-scoped SRP succeeded).
      */
     supportsFullApi(): boolean {
-        if (this.method === 'browser' || this.method === 'session-fork') {
+        if (this.method === 'session-fork') {
             return true;
         }
         return hasProtonSyncKeys(this.tokens);
@@ -325,11 +307,11 @@ export class AuthProvider implements IAuthProvider {
         }
 
         if (!this.supportsFullApi()) {
-            return 'Conversation sync disabled: this session has no Lumo API scope. Log in again at /auth or with tamer auth session-fork.';
+            return 'Conversation sync disabled: this session has no Lumo API scope. Log in again at /auth or with lumo_box auth session-fork.';
         }
 
         if (!this.tokens.keyPassword) {
-            return `Conversation sync disabled: no keyPassword. Conversations will NOT sync to Proton. Re-run "tamer auth ${this.method}" to enable.`;
+            return 'Conversation sync disabled: no keyPassword. Conversations will NOT sync to Proton. Re-run "lumo_box auth" to enable.';
         }
 
         return null;

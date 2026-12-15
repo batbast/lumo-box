@@ -26,27 +26,41 @@ import { randomUUID } from "crypto";
 import * as readline from "readline";
 import type { AssistantMessageData } from "../lumo-client/index.js";
 import {
-  blockHandlers,
+  createBlockHandlers,
   executeBlocks,
   formatResultsMessage,
 } from "./local-actions/block-handlers.js";
+import {
+  isExecutable,
+} from "./local-actions/code-executor.js";
 import {
   CodeBlockDetector,
   type CodeBlock,
 } from "./local-actions/code-block-detector.js";
 import { buildCliInstructions } from "./instructions.js";
 import { createLinePrompt } from "./prompt.js";
+import {
+  cliClientTools,
+  createCliRegistry,
+  runCliToolCalls,
+} from "./tool-loop.js";
+import type { ConnectorRegistry } from "../connectors/registry.js";
 
 interface LumoResponse {
   /** Assistant message data ready for persistence */
   message: AssistantMessageData;
   blocks: CodeBlock[];
+  /** Native client tool calls the model made (connector loop). */
+  toolCalls: Array<{ name: string; arguments: unknown }>;
   title?: string;
 }
 
 export class CLIClient {
   private conversationId: string;
   private store;
+  /** Shared connector registry: same backends/policies as the web app bridge.
+   * Lazily created; carries no tools until a connector is enabled. */
+  private registry: ConnectorRegistry | null = null;
 
   constructor(private app: Application) {
     this.conversationId = randomUUID();
@@ -71,9 +85,11 @@ export class CLIClient {
     options: { requestTitle?: boolean } = {},
   ): Promise<LumoResponse> {
     const localActionsConfig = getLocalActionsConfig();
+    this.registry ??= createCliRegistry();
+    const handlers = createBlockHandlers(this.registry);
     const detector = localActionsConfig.enabled
       ? new CodeBlockDetector((lang) =>
-          blockHandlers.some((h) => h.matches({ language: lang, content: "" })),
+          handlers.some((h) => h.matches({ language: lang, content: "" })),
         )
       : null;
     const blocks: CodeBlock[] = [];
@@ -84,6 +100,11 @@ export class CLIClient {
     const turns = this.store.toTurns(this.conversationId);
     const instructions = buildCliInstructions();
     const { injectInto } = getCliInstructionsConfig();
+    // Connector tools: same registry the web app bridge uses. Native client
+    // tools replace the code-block protocol when a connector is enabled;
+    // native Proton tools stay off in that case (one tool world per turn).
+    this.registry ??= createCliRegistry();
+    const { tools } = cliClientTools(this.registry);
     const result = await this.app.getLumoClient().chatWithHistory(
       turns,
       (chunk) => {
@@ -102,6 +123,9 @@ export class CLIClient {
         requestTitle: options.requestTitle,
         instructions,
         injectInstructionsInto: injectInto,
+        ...(tools.length > 0
+          ? { clientTools: tools, useNativeTools: false }
+          : {}),
       },
     );
 
@@ -124,6 +148,7 @@ export class CLIClient {
     return {
       message: result.message,
       blocks,
+      toolCalls: result.clientToolCalls ?? [],
       title: result.title,
     };
   }
@@ -178,7 +203,7 @@ export class CLIClient {
 
     // Welcome message
     print("");
-    print("Welcome to lumo-tamer cli");
+    print("Welcome to lumo-box cli");
     if (commandsConfig.enabled)
       print("Type /help for commands, /quit to exit.");
     print("");
@@ -253,14 +278,34 @@ export class CLIClient {
         lumoResponse.message,
       );
 
+      // Connector tool loop: same registry/policies as the web app bridge.
+      // Tool results go back as synthetic tool-result turns, keyed by
+      // call_id for dedupe, until the model replies without a call.
+      while (lumoResponse.toolCalls.length > 0) {
+        this.registry ??= createCliRegistry();
+        const results = await runCliToolCalls(
+          this.registry,
+          lumoResponse.toolCalls,
+        );
+        this.store.appendMessages(this.conversationId, results);
+        print("─── Connector results sent to Lumo ───\n");
+        lumoResponse = await this.sendToLumo();
+        this.store.appendAssistantResponse(
+          this.conversationId,
+          lumoResponse.message,
+        );
+      }
+
       // Execute blocks until none remain (or user skips all)
       while (lumoResponse.blocks.length > 0) {
-        const results = await executeBlocks(rl, lumoResponse.blocks);
+        this.registry ??= createCliRegistry();
+        const handlers = createBlockHandlers(this.registry);
+        const results = await executeBlocks(rl, lumoResponse.blocks, handlers);
         if (results.length === 0) break; // user skipped all
 
         // Send batch results back to Lumo
         print("─── Sending results to Lumo ───\n");
-        const batchMessage = formatResultsMessage(results);
+        const batchMessage = formatResultsMessage(results, handlers);
         this.store.appendUserMessage(this.conversationId, batchMessage);
 
         lumoResponse = await this.sendToLumo();

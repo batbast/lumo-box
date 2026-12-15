@@ -66,6 +66,16 @@ export function serializeToolCall(tc: {
   });
 }
 
+/** Role actually persisted/uploaded. The Lumo backend API only knows
+ * user/assistant RoleInts (convertRoleToApi throws otherwise); the
+ * fallback sync maps the same way. Webapp parity: tool traffic persists
+ * as speaker-role messages carrying the tool JSON as content. */
+export function persistableRole(role: Role): Role {
+  if (role === Role.ToolCall) return Role.Assistant;
+  if (role === Role.ToolResult || role === Role.System) return Role.User;
+  return role;
+}
+
 /** Continuation validation + dedup. Returns [] when nothing is new. */
 export function findAppendableMessages(
   id: ConversationId,
@@ -101,4 +111,66 @@ export function turnsFromMessages(messages: Message[]): Turn[] {
     role,
     content: content ?? "",
   }));
+}
+
+/**
+ * Structural contract both store backends satisfy for the shared
+ * method bodies below. Keeps the backends decoupled (no inheritance:
+ * the fallback must stay usable when the primary stack is broken)
+ * while the identical logic lives once.
+ */
+export interface AppendCapableStore {
+  getOrCreate(id: string): unknown;
+  appendMessages(id: string, turns: unknown[]): unknown[];
+  setTitle(id: string, title: string): void;
+  appendAssistantResponse(
+    id: string,
+    data: { content: string },
+    status: "succeeded" | "failed",
+    semanticId?: string,
+  ): unknown;
+}
+
+/**
+ * Shared implementation of appendAssistantToolCalls: one assistant
+ * message per tool call, JSON-serialized, keyed by call_id.
+ */
+export function appendAssistantToolCallsImpl<S extends AppendCapableStore>(
+  store: S,
+  id: string,
+  toolCalls: Array<{ name: string; arguments: string; call_id: string }>,
+): void {
+  for (const tc of toolCalls) {
+    store.appendAssistantResponse(
+      id,
+      { content: serializeToolCall(tc) },
+      "succeeded",
+      tc.call_id,
+    );
+  }
+}
+
+/**
+ * Shared implementation of createFromTurns: deterministic id from the
+ * effective title, populate, set title, log.
+ */
+export function createFromTurnsImpl<S extends AppendCapableStore>(
+  store: S,
+  deterministicUUID: (input: string) => string,
+  turns: Turn[],
+  title?: string,
+): { conversationId: string; title: string } {
+  const effectiveTitle = effectiveSaveTitle(turns, title);
+  const conversationId = deterministicUUID(`save:${effectiveTitle}`);
+
+  store.getOrCreate(conversationId);
+  store.appendMessages(conversationId, turns);
+  store.setTitle(conversationId, effectiveTitle);
+
+  logger.info(
+    { conversationId, title: effectiveTitle, turnCount: turns.length },
+    "Created conversation from turns",
+  );
+
+  return { conversationId, title: effectiveTitle };
 }

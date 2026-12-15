@@ -11,15 +11,16 @@ export type {
   RequestId,
   ToolName,
   Turn,
-  WireImage,
-} from "@lumo/lib/lumo-api-client/core/types.js";
+} from "@lumo/lib/lumo-api-client/index.js";
+// WireImage lives in the src-anchor types (not re-exported by the barrel).
+export type { WireImage } from "@lumo/types-api.js";
 
 export { Role } from "@lumo/types-api.js";
 
 export const TOOL_RESULT_PREFIX = "[Tool Result:";
-import type { ToolName } from "@lumo/lib/lumo-api-client/core/types.js";
-import type { WireImage } from "@lumo/lib/lumo-api-client/core/types.js";
-
+import type { ToolName } from "@lumo/lib/lumo-api-client/index.js";
+import type { WireImage } from "@lumo/types-api.js";
+import type { FunctionTool } from "../proton/chat-completions-body.js";
 // Local-only types
 
 /**
@@ -138,16 +139,29 @@ import type { LumoModelTier } from "./model-tier.js";
 /** OpenAI-style model id selecting the Lumo tier (defined in model-tier.ts). */
 export type { LumoModelTier };
 
+/** Terminal states of a completion; maps to OpenAI finish_reason. */
+export type FinishState =
+  "stop" | "length" | "content_filter" | "limit_reached";
+
 /**
  * Usage/limit info from the chat/completions `usage` SSE chunk.
- * Proton reports completion tokens + limit metadata, but NOT prompt or
- * reasoning token counts. We estimate prompt_tokens from the request
- * body size so clients (OpenCode) can make compaction decisions.
+ * Proton reports completion tokens + limit metadata + the real prompt
+ * token count (with prompt_tokens_details carrying cached_tokens). It is
+ * cached_tokens). It is used as-is; only when a chunk carries no
+ * prompt_tokens does the byte-based estimate from the request body fill
+ * the gap (clients like OpenCode make compaction decisions off it).
  */
 export interface LumoUsage {
   completion_tokens?: number;
-  /** Estimated input token count (not reported by Proton). */
+  /** Reasoning tokens reported alongside completion_tokens when present:
+   * the share of this completion's budget the thinking block spent. */
+  completion_tokens_details?: { reasoning_tokens?: number } | null;
+  /** Real prompt size when the usage chunk carries one; else the estimate. */
   prompt_tokens?: number;
+  /** Sum as reported by the backend when present. */
+  total_tokens?: number;
+  /** Cached input tokens reported alongside prompt_tokens when present. */
+  prompt_tokens_details?: { cached_tokens?: number } | null;
   /** Which tier bucket the request was billed against ('lite' | 'max'). */
   applied_limit_category?: string;
   /** Remaining per-bucket limits (lite/max/images), or null on unlimited plans. */
@@ -163,7 +177,7 @@ export interface LumoClientOptions {
   /** Instructions to inject into user turn before sending to Lumo. */
   instructions?: string;
   /** Where to inject instructions: 'first' or 'last' user turn. Default: 'first'. */
-  injectInstructionsInto?: "first" | "last";
+  injectInstructionsInto?: "first" | "last" | "system";
   /** Model tier (Lite/Max). Defaults to 'auto'. */
   modelTier?: LumoModelTier;
   /** Thinking mode: request reasoning (reasoning_effort:'high'). */
@@ -186,6 +200,14 @@ export interface LumoClientOptions {
   maxImagesPerRequest?: number;
   /** Advertise Lumo's native describe_image tool when the turns carry images. */
   enableDescribeImageTool?: boolean;
+  /** Native mode: client function tools (OpenAI shape) ride the request
+   * `tools` array; the model answers with structured tool_calls instead of
+   * JSON code blocks. Ignored when the config mode is legacy. */
+  clientTools?: FunctionTool[];
+  /** Conversation identity for per-conversation budget calibration
+   * (upstream requestCalibration.ts, keyed by conversationId). Drives
+   * budget-driven compaction; without it the legacy window heuristic runs. */
+  conversationId?: string;
 }
 
 /** Result from a chat request. */
@@ -202,10 +224,19 @@ export interface ChatResult {
   nativeToolCallFailed?: boolean;
   /** Whether a misrouted custom tool was detected (routed through native SSE pipeline) */
   misrouted?: boolean;
+  /** Native mode: client-tool calls the model made via structured tool_calls,
+   * in stream order. Empty in legacy mode (those parse from message text). */
+  clientToolCalls?: Array<{ name: string; arguments: unknown }>;
   /**
    * Parsed native tool call (for bounce handling).
    * Only set when misrouted=true, used to build the bounce instruction.
    * @internal
    */
   _nativeToolCallForBounce?: ParsedToolCall;
+  /** Why the reply ended; maps to the OpenAI finish_reason. */
+  finishState?: FinishState;
+  /** Server ended the completion at its hard output-token cap
+   * (16384 observed); with reasoning on, thinking usually consumed
+   * the whole budget. Drives the thinking-cap guard in chatWithHistory. */
+  outputCapHit?: boolean;
 }

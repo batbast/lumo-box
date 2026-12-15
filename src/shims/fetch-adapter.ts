@@ -1,7 +1,7 @@
 /**
  * Fetch Adapter
  *
- * Bridges upstream LumoApi's fetch() calls to lumo-tamer's authenticated Api.
+ * Bridges upstream LumoApi's fetch() calls to lumo-box's authenticated Api.
  *
  * The upstream LumoApi calls fetch() with:
  * - URL: '/api/lumo/v1/...'
@@ -19,6 +19,7 @@
 
 import type { ProtonApi } from '../lumo-client/types.js';
 import { logger } from '../app/logger.js';
+import { triggerSpaceReconcile } from '../conversations/space-reconcile.js';
 
 // Store the original fetch before any modifications
 const originalFetch = globalThis.fetch;
@@ -29,7 +30,7 @@ const originalFetch = globalThis.fetch;
  * Only intercepts relative URLs starting with '/api/' (used by upstream LumoApi).
  * All other requests (including absolute URLs) pass through to original fetch.
  *
- * @param protonApi - The authenticated Api function from lumo-tamer
+ * @param protonApi - The authenticated Api function from lumo-box
  * @param canUseFullApi - Whether lumo API calls are allowed (requires lumo scope from browser auth)
  * @returns A fetch-compatible function
  */
@@ -106,6 +107,31 @@ export function createFetchAdapter(
                 logger.debug({ url: apiUrl, method, status, error }, 'Fetch adapter: request failed');
             }
 
+            // "Space not found": the remote space (typically deleted by the
+            // user in the webapp) is gone. Upstream callPostJson treats 422
+            // on limit-reachable resources as LimitReachedError → endless
+            // retry loop. Surface it as 404 (plain ClientError, no retry)
+            // and trigger an immediate reconcile so the pull saga drops the
+            // stale space/mapping.
+            const code = err.Code ?? err.code;
+            if (status === 422 && code === 2501 && apiUrl.includes('/spaces/')) {
+                // Extract the encoded remote space id from the URL path:
+                // .../spaces/<remoteId>/conversations
+                const m = apiUrl.match(/\/spaces\/([^/?]+)/);
+                const remoteSpaceId = m ? decodeURIComponent(m[1]) : '';
+                if (remoteSpaceId) {
+                    triggerSpaceReconcile(remoteSpaceId, `2501 on ${method} ${apiUrl}`);
+                }
+                return new Response(JSON.stringify({
+                    Code: 2501,
+                    Error: err.message || 'Space not found',
+                }), {
+                    status: 404,
+                    statusText: 'Not Found',
+                    headers: { 'content-type': 'application/json' },
+                });
+            }
+
             // Return error response that LumoApi can handle
             const errorBody = {
                 Code: status === 409 ? 409 : (err.Code || 2501),
@@ -125,7 +151,7 @@ export function createFetchAdapter(
  * Installs the fetch adapter globally.
  * Call this before creating LumoApi instances.
  *
- * @param protonApi - The authenticated Api function from lumo-tamer
+ * @param protonApi - The authenticated Api function from lumo-box
  * @param canUseFullApi - Whether lumo API calls are allowed (requires lumo scope from browser auth)
  * @returns A cleanup function to restore the original fetch
  */

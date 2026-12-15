@@ -1,20 +1,19 @@
 # Authentication configuration
 auth:
-  # - session-fork: sign in via account.proton.me in your browser (recommended, no browser needed afterwards)
-  # - login: enter Proton credentials via go-proton-api
-  # - browser: token extraction via browser
-  # - login-captcha: like login, but can also solve a CAPTCHA via a local browser page. Uses Arsylk's proton-auth CLI
+  # login = /auth (Proton sign-in, like the desktop app; recommended).
+  # - session-fork: sign in via account.proton.me in your browser (fallback, no browser needed afterwards)
+  # - login-captcha: SRP login that can also solve a CAPTCHA via a local browser page. Uses Arsylk's proton-auth CLI
   # https://github.com/Arsylk/proton-auth
   # See docs/authentication.md
-  method: "session-fork"
+  method: "login"
 
   # Encrypted vault for secure token storage (AES-256-GCM)
   # Key is stored in OS keychain (desktop) or Docker secret (containers)
   vault:
-    # Relative to LUMO_HOME / --home (defaults to the install directory)
+    # Relative to BOX_HOME / --home (defaults to the install directory)
     path: "sessions/vault.enc"
     keychain:
-      service: "lumo-tamer"
+      service: "lumo-box"
       account: "vault-key"
 
     # Fallback key file path when OS keychain is unavailable (e.g., Docker, headless servers)
@@ -30,22 +29,8 @@ auth:
     # Refresh tokens on 401 errors
     onError: true
 
-  # Browser-specific config (only used when method: browser)
-  browser:
-    # tamer auth browser: launch a Chromium window. Docker sidecar uses launch: false + CDP.
-    launch: false
-    # Persistent profile for the launched window (cookies only, not a browser install)
-    userDataDir: "sessions/browser-profile"
-    # Chrome DevTools Protocol endpoint when launch: false (Docker / already-running Chrome)
-    cdpEndpoint: "http://localhost:9222"
-    # Docker/Portainer sidecar (tamer has no Chrome). Also set launch: false.
-    # After `tamer auth browser` this is written for you as http://browser:9222
-    # cdpEndpoint: "http://browser:9222"
-
-  # Login-specific config (used by both login and login-captcha)
+  # Headers reused by login-captcha for the SRP request
   login:
-    # Path to proton-auth Go binary
-    binaryPath: "./dist/proton-auth"
     # Headers to help avoid CAPTCHA - see docs/authentication.md
     appVersion: "macos-drive@1.0.0-alpha.1+rclone"
     userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -86,7 +71,7 @@ test:
   mock:
     # Enable mock mode: bypass authentication, return simulated Lumo responses
     enabled: false
-    # Scenario: success, error, timeout, rejected, toolCall, misroutedToolCall, imageInput, weeklyLimit, cycle
+    # Scenario: success, error, timeout, rejected, toolCall, misroutedToolCall, imageInput, nativeClientToolCall, skillToolCall, mixedClientSkillCall, historyToolEcho, weeklyLimit, cycle, imageGeneration
     scenario: "success"
 
 # Shared Logging Configuration (can be overridden in server/cli sections)
@@ -96,7 +81,7 @@ log:
   # "stdout" or "file"
   target: "stdout"
   # Used when target is "file"
-  filePath: "lumo-tamer.log"
+  filePath: "lumo-box.log"
   # Log user/assistant message content (disabled by default to preserve privacy)
   messageContent: false
   # If set, append one JSON line per Proton API call (no auth headers). Empty = off.
@@ -104,8 +89,6 @@ log:
 
 # Shared Conversations Configuration (can be overridden in server/cli sections)
 # Note: In-memory conversation storage is always active regardless of sync settings
-# - do they still work/make sense with upstream store?
-# - can they still be overwritten for cli/server? (ie. overwriting dbpath doesn't make sense if sync enabled, does it otherwise?)
 conversations:
   # Path for IndexedDB SQLite files (used when useFallbackStore is false)
   databasePath: "sessions/"
@@ -117,14 +100,17 @@ conversations:
   deriveIdFromUser: false
 
   # Use fallback in-memory store instead of the primary store
-  # When true (the default), uses the in-memory store.
-  # When false, uses the primary Redux + IndexedDB store.
-  useFallbackStore: true
+  # Default false: the primary Redux + IndexedDB store IS the bridge —
+  # conversations persist like the web/desktop app and sync to Proton.
+  # Falls back to the in-memory store automatically while not logged in
+  # (no keyPassword yet) or if the primary store fails to initialize.
+  useFallbackStore: false
 
-  # Enable syncing conversations to Proton servers (browser auth, or login that got Lumo scope)
+  # Sync conversations to Proton spaces (chats in the webapp). With sync
+  # off, no store machinery starts at all: no IDB, no Redux, no push sagas.
   enableSync: false
   # Project name for conversations (created if doesn't exist)
-  projectName: lumo-tamer
+  projectName: lumo-box
 
 # Shared Commands Configuration (can be overridden in server/cli sections)
 commands:
@@ -133,8 +119,8 @@ commands:
   enabled: true
   # Alternative wakeword for commands
   # Useful for voice assistants or clients that have /commands themselves.
-  # Example: "tamer help" instead of "/help"
-  wakeword: "tamer"
+  # Example: "lumo_box help" instead of "/help"
+  wakeword: "lumo_box"
 
 # Self-update (GitHub check + Docker socket on this container; no extra updater)
 updates:
@@ -142,7 +128,7 @@ updates:
   # stable = GitHub latest (main) + GHCR :latest
   # dev = prereleases + GHCR :dev
   channel: "stable"
-  repository: "banter240/lumo-tamer"
+  repository: "banter240/lumo-box"
   checkIntervalHours: 6
   autoApply: false
   # Host docker.sock, bind-mounted into this container (see docker-compose.yml)
@@ -151,14 +137,108 @@ updates:
   # Leave empty to use anonymous access (or the GITHUB_TOKEN env var).
   githubToken: ""
 
+# Lumo web app passthrough (experimental). Serves the official Lumo web app
+# through this server: page traffic is proxied to Proton, login happens inside
+# the page as usual, and /v1 keeps working unchanged. Off = no change.
+webapp:
+  enabled: true
+  # Where page traffic is proxied to. Host-only: change in config.yaml, never
+  # via /config (changing it would tunnel the browser's Proton session elsewhere).
+  upstream: "https://lumo.proton.me"
+
+  # Patch served JS so sibling-app URLs (getAppHref) build same-origin hosts
+  # instead of fabricated subdomain hosts (lumo.0.0.1 etc.), and neutralize
+  # the bundle's SRI so patched chunks still load. Kill switch for the rare
+  # case an upstream bundle update drifts from the pinned patch shapes
+  # (fail-open anyway: no shape match = no patch, behavior = upstream).
+  hostRewrite: true
+
+  # Server-side schedule runner (Phase 4). Runs execute via lumo_box's Lumo
+  # client with connectors forced read-only; the PWA only edits timings.
+  schedules:
+    enabled: false
+    maxConcurrency: 1
+
+# Connector backends shared by every host that executes tools on this machine
+# (the web app bridge AND the CLI tool loop). One security surface: roots,
+# policies, approvals. All connectors default off.
+connectors:
+  # SECURITY: connectors execute with the FULL server-process permissions and
+  # thereby bypass any client-side sandbox (an AI agent can ask the model to
+  # emit a bash__run call and the server executes it). Keep them disabled for
+  # unattended/overnight agents. If you enable them, prefer policy "ask"
+  # (human approval) over "auto_approve".
+  #
+  # POLICY VOCABULARY (desktop ToolPolicy, connector_state.rs): "auto_approve"
+  # runs without asking, "ask" shows an approval card (web app) / prompt (CLI),
+  # "disable" blocks the tool outright. Legacy spellings "auto"/"deny" still
+  # parse and are migrated on load.
+  #
+  # config.yaml is the SSOT for connector armament, including in containers
+  # (whoever controls this file also controls the volume mounts).
+  # BOX_DISARM_BASH=1 (environment) force-disables the bash connector.
+  filesystem:
+    enabled: false
+    # Directories Lumo may touch. Empty = the connector refuses everything.
+    # Host-only: paths on this machine, not editable via the web UI.
+    roots: []
+    # Policy for reads: auto_approve | ask | disable
+    read: "auto_approve"
+    # Policy for writes (fs_write, fs_edit): auto_approve | ask | disable
+    write: "disable"
+  bash:
+    enabled: false
+    # Policy for every bash__run call: auto_approve | ask | disable
+    policy: "ask"
+  browser:
+    enabled: false
+    # Policy for browser__fetch (server-side fetch, no CORS limits): auto_approve | ask | disable
+    policy: "auto_approve"
+  # How long an "ask" approval waits for an answer before it is denied.
+  approvals:
+    timeoutSec: 120
+
+# Lumo skills (the Proton skill bundles behind the website's "skills"):
+# pulled from your account by the sync service, decrypted, and exposed to
+# API clients as the server-executed use_skill / read_skill_file /
+# execute_skill_script tool family (desktop skills.rs contract — executed
+# through the bash connector's approval gate).
+skills:
+  # Default ON, matching the official clients. Script execution stays gated
+  # behind connectors.bash; with the bash connector off, execute_skill_script
+  # only returns an explanatory error.
+  enabled: true
+  # How often the sync service polls Proton for skill changes (seconds).
+  syncIntervalSec: 60
+
 # Server Configuration
 server:
   # Address to listen on. "127.0.0.1" = this machine only (default).
   # "0.0.0.0" = every network interface: other devices can reach the API
   # (with the API key) and the web UI (after unlocking it with the API key).
-  # The Docker image sets LUMO_TAMER_HOST=0.0.0.0, which overrides this.
+  # The Docker image sets BOX_HOST=0.0.0.0, which overrides this.
   host: "127.0.0.1"
+  # Trust X-Forwarded-For for rate-limit identity when the box runs behind
+  # YOUR reverse proxy (host-only: change in config.yaml, not via /config).
+  # Off = forging that header changes nothing; on = only enable when the
+  # proxy overwrites (not appends to) client-supplied XFF values.
+  behindProxy: false
   port: 3003
+  # Plain-HTTP API listener for clients that reject the self-signed TLS
+  # cert (Home Assistant etc.), opened only while the main listener
+  # serves https. Toggle off (or apiPort 0) keeps the port closed; Docker
+  # users who change apiPort away from 3004 must edit the compose mapping
+  # too. Needs a restart.
+  apiHttp:
+    enabled: false
+  apiPort: 0
+  # How many completions may run in parallel. Requests are serialized per
+  # conversation (turn order is preserved); stateless requests without a
+  # conversation mapping (e.g. OpenCode) share the pool. 1 = the old fully
+  # serial behavior. Message + title completitions already overlap on one
+  # account today, and the pacing layer still spaces out dispatches; this
+  # only bounds how many streams overlap.
+  queueConcurrency: 4
   apiKey: "your-secret-api-key-here"
   # Model echoed back when a request omits the model field.
   apiModelName: "lumo"
@@ -211,10 +291,32 @@ server:
   # 1mb ≈ ~60k tokens of ASCII, 360kb ≈ Lumo's 22.5K context warning level).
   bodyLimit: "10mb"
 
+  # TLS termination on the box itself. The proxied web app encrypts
+  # end-to-end in the browser with WebCrypto, which only exists in secure
+  # contexts (https or localhost): plain http on a LAN IP shows the app's
+  # "Unsupported browser" page on every remote device.
+  # auto (default): https when listening on a non-loopback host (LAN/Docker,
+  #   where remote devices need it), plain http on localhost so local API
+  #   clients keep working unchanged. on: always https. off: never.
+  # With empty certFile/keyFile a self-signed cert (CN/SANs = host +
+  # loopbacks, 825 days) is generated on first start next to the config;
+  # browsers ask once to proceed. Point both at real CA files
+  # (step-ca, Caddy, pfSense, ...) to serve those unchanged. Needs a restart.
+  tls:
+    enabled: "auto"
+    certFile: ""
+    keyFile: ""
+
   # Human-like pacing: space out outgoing Proton requests so agent tool
   # loops don't fire completions back-to-back like a machine gun.
   pacing:
     enabled: true
+    # How simultaneous callers are spaced:
+    #   staggered: each queued request waits one extra minInterval (serial
+    #     by position; agent 3 of 3 waits 2 intervals of queue position).
+    #   parallel: near-simultaneous callers share one anchor and each pays
+    #     only its own human pause (agent fan-out costs one pace per agent).
+    concurrency: "staggered"
     # Minimum time between the dispatch of two consecutive requests (ms)
     minIntervalMs: 750
     # Random extra delay before each request (ms). jitterSkew > 1 biases the
@@ -225,16 +327,16 @@ server:
     jitterSkew: 1.6
     # Chance that a request waits out a rare "got distracted" pause,
     # drawn uniformly from [longPauseMinMs, longPauseMaxMs]
-    longPauseChance: 0.05
-    longPauseMinMs: 15000
-    longPauseMaxMs: 60000
+    longPauseChance: 0.02
+    longPauseMinMs: 4000
+    longPauseMaxMs: 12000
     readingPause:
       # Wait as if skimming the previous reply before sending the next request
       enabled: true
       # Simulated reading speed (chars per second)
       charsPerSec: 120
       # Cap for the reading wait (ms)
-      maxMs: 8000
+      maxMs: 2500
     circadian:
       # Slow down during quiet hours (local time)
       enabled: true
@@ -243,12 +345,15 @@ server:
       startHour: 23
       endHour: 7
     typingPause:
-      # Wait as if typing the outgoing message before it is sent
+      # Wait as if typing the outgoing message before it is sent. Capped
+      # tight: the message usually arrives typed or pasted already, so the
+      # wait is short fixed noise with jitter — never length-proportional
+      # theater that turns a pasted 2000-char block into a 10s stall.
       enabled: true
       # Simulated typing speed (chars per second)
       charsPerSec: 200
       # Cap for the typing wait (ms)
-      maxMs: 10000
+      maxMs: 2500
     processingPause:
       # Machine-fed turns (bounces, tool-result continuations) get no typing
       # pause — nobody types those. They still pay a short uniform "glance at
@@ -294,8 +399,9 @@ server:
   # prompt. Compaction stubs old tool results to a one-line header once they
   # are further back than keepRecentTurns. The recent window stays
   # byte-identical; nothing persisted or synced is touched.
+  # On by default; no local data is trimmed, only the request copy.
   compaction:
-    enabled: false
+    enabled: true
     # Turns at the end of the history that are never stubbed
     keepRecentTurns: 30
     # Tool results shorter than this are left alone (a stub saves nothing)
@@ -334,16 +440,45 @@ server:
     # Prefix for all metric names
     prefix: "lumo_"
 
-  # Native web_search (and weather, stock, cryptocurrency). Off: Lumo should
-  # not hit the open web unless you ask. On if you want the website extras
-  # (and accept more native/custom tool mix-ups).
-  enableWebSearch: false
+  # Terse mode: short standing instruction that keeps replies concise.
+  terse:
+    enabled: true
+    # agentic = apply only when the client brings its own tools[]
+    #   (agents like OpenCode/Lumo Code: many turns, reply length burns
+    #   the per-turn output cap). Human-facing clients never see it —
+    #   their reply IS the product.
+    # no-system = apply only when the client sends NO system prompt (voice
+    #   assistants, scripts, our CLI); clients with their own verbosity
+    #   rules are left alone.
+    # always = append even under client system prompts (may conflict).
+    appliesTo: "agentic"
+    # The instruction itself; rides only qualifying requests. Carries its
+    # own escape clause so an explicit user request for detail, length or
+    # a format wins over the standing brevity rule.
+    prompt: "Keep replies concise. Skip preambles, recaps, and restating the task. If the request explicitly asks for detail, length, or a specific format, honor that instead."
+
+  # Native web_search (and weather, stock, cryptocurrency). On by default:
+  # desktop parity — the toggle is the single budget control and the model
+  # decides per request whether to search. Set false to keep Lumo off the
+  # open web (and avoid native/custom tool mix-ups).
+  enableWebSearch: true
 
   # Native image tools: generate_image, edit_image, describe_image (like the
   # Lumo website). Generated images are streamed back as markdown data URLs
   # (![lumo:<id>](data:image/png;base64,...)), U2L-decrypted in the proxy.
-  # Counts against your Lumo image allowance. Off unless you want it.
-  enableImageTools: false
+  # Counts against your Lumo image allowance. On by default: desktop parity —
+  # tools ride every real user request and the MODEL decides whether to call
+  # them; turn off to keep image spending at zero.
+  enableImageTools: true
+
+  # Max images generated in one agent tool loop before image tools are
+  # withdrawn (runaway-loop protection; agents can run dozens of requests
+  # per user message). Analyzing/describing stays possible below the cap.
+  # 0 DISABLES the guard (unlimited). Default: 3.
+  imageToolsLoopCap: 3
+  # Generated-image delivery: "reference" (default) = file-path markdown,
+  # bytes reload from disk on replay; "data-url" = inline base64 markdown.
+  imagesDelivery: "reference"
 
   # Honor tools[] from the client (OpenCode, HA, …). Off = ignore client tools.
   # WARNING: When on, Lumo can trigger actions via those clients.
@@ -354,6 +489,15 @@ server:
     # Applied to tool definitions sent to Lumo, stripped from tool calls returned to client.
     # Set to "" to disable prefixing.
     prefix: "user:"
+
+    # Tool transport — the master switch for the two instruction worlds.
+    # native (default): tools ride the request as real function schemas;
+    # the model answers with structured tool_calls. No protocol prompt.
+    # legacy: tools are taught as a JSON-code-block protocol in the prompt
+    # and parsed back out of the reply.
+    # Each world has its own sections below; the config editor hides the
+    # inactive world's fields when this toggle changes.
+    mode: native
 
     # Instruction modules: optional blocks appended to forTools when enabled.
     # Use this to add/remove instruction packs (e.g., Home Assistant, MCP servers)
@@ -376,6 +520,21 @@ server:
           - Most other custom tools are NOT listed directly: use ha_search_tools.
           - Execute discovered tools directly or via ha_call_read/write/delete_tool.
 
+    # Native-mode instruction modules (used when mode: native). Separate from
+    # the legacy modules above: native tool_calls carry the protocol in the
+    # schema, so prompts here hold domain/workflow knowledge only. A module
+    # without a native prompt delivers nothing — the legacy text never leaks.
+    native:
+      instructions:
+        modules:
+          homeAssistant:
+            enabled: false
+            prompt: |
+              # Home Assistant
+              - Call ha_get_skill_guide() first: it returns SKILL.md with reference files.
+              - Most other custom tools are NOT listed directly: use ha_search_tools.
+              - Execute discovered tools directly or via ha_call_read/write/delete_tool.
+
     # Reply recovery: bounce Lumo when it thinks but never emits a tool-call JSON block.
     recovery:
       # Bounce replies that end on a dangling colon after announcing an action.
@@ -391,23 +550,35 @@ server:
       # Chars a coached reply is held back before streaming resumes; 0 streams
       # everything live (bounce-worthy openings may reach the client first).
       holdWindowChars: 2000
+      # repeatWarnThreshold removed with the repeat-guard (2026-12).
 
-    # Tool routing: how native Proton tools and custom (JSON) tools coexist.
+    # Tool routing: how native Proton tools and custom (client) tools coexist.
     routing:
-      # "auto"    - advertise native tools only when no custom tools are active (recommended)
-      # "always"  - always advertise native tools (pre-fix behavior; can confuse Lumo)
-      # "never"   - never advertise native tools
+      # Desktop parity (lumo-api-client chat-completions.ts): server-side native
+      # tools and client function tools ride ONE request — server tools first,
+      # then client tools. Clients with their own image/web tools previously
+      # fell back to them instead of Lumo's natives under the old "auto".
+      # "auto"    - always advertise native tools alongside client tools (default)
+      # "never"   - never advertise native tools (client tools only)
       nativeTools: "auto"
 
-  # Prompt token estimation mode for OpenCode compaction.
-  # Proton doesn't report input tokens, so we estimate them to trigger compaction correctly.
-  #   "auto" - UTF-8 bytes / (4/0.435). Factor 1.0 = that baseline
-  #   (equals the old recommended factor 0.3 on the former x1.45 scale).
-  #   "off"  - prompt_tokens = 0 (compaction will not trigger)
+  # Prompt token estimation — FALLBACK only: Proton reports real
+  # prompt_tokens in the usage chunk and the proxy passes them through;
+  # the estimate below fires only when a usage chunk carries none.
+  #   "auto" - UTF-8 bytes / (4/0.79) ≈ 5.06 bytes/token. Factor 1.0 = that baseline.
+  #   "off"  - prompt_tokens = 0 when no real value exists (compaction will not trigger)
   #   number - raw chars-per-token divisor (no calibration baked in)
   promptTokenEstimation: "auto"
-  # Fine-tune relative to auto (x0.435 calibration). 1.0 = auto, 0.9 = 90% of auto, 1.1 = 110%.
+  # Fine-tune relative to auto (x0.79 calibration). 1.0 = auto, 0.9 = 90% of auto, 1.1 = 110%.
   promptTokenEstimationFactor: 1.0
+
+  # Identity we report in lumo.client_type on chat completions
+  # (upstream LumoClientType). The desktop shell runs the webapp with the
+  # desktop bridge present, so real desktop traffic carries "lumo_desktop";
+  # a plain browser carries "frontend". Headers stay web-lumo either way.
+  # Switch back to "frontend" if a server-side behavior difference is
+  # suspected (quota category, system prompt expectations).
+  clientType: "lumo_desktop"
 
   instructions:
     # Template for assembling instructions.
@@ -483,6 +654,11 @@ server:
       Prefer the task tool for isolated work; pick a subagent from that tool's schema.
       Do the work yourself when it is a few tool calls in this conversation.
 
+      Old tool results may appear as a one-line header with
+      "[output of N chars omitted by compaction]" — the output was trimmed
+      for space, not lost or hidden. Do not re-call a tool just to retrieve
+      the trimmed content; ask the user if you truly need it again.
+
       The user's system will execute them and return results.
       === END PROTOCOL ===
 
@@ -495,6 +671,9 @@ server:
       function-calling. The proxy executes the JSON and returns
       [Tool Result: name]. Emit the code block directly, without announcing it.
       Isolated work: prefer the task tool (see its schema).
+      Old tool results may appear as a one-line header with
+      "[output of N chars omitted by compaction]" — trimmed for space, not
+      lost. Do not re-call a tool just to retrieve the trimmed content.
 
     # Where to inject instructions when the request has no client tools.
     # With tools the proxy always uses "last" so long sessions do not drop the protocol.
@@ -536,11 +715,11 @@ server:
 cli:
   log:
     target: "file"
-    filePath: "lumo-tamer-cli.log"
+    filePath: "lumo-box-cli.log"
 
   enableWebSearch: false
 
-  enableImageTools: false
+  enableImageTools: true
 
   localActions:
     # Enable code block detection (```bash, ```read, ```edit, etc.)

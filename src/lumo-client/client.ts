@@ -10,12 +10,18 @@ import { decryptString, decryptUint8Array } from "@lumo/crypto/index.js";
 import {
   DEFAULT_LUMO_PUB_KEY,
   encryptTurns,
-} from "@lumo/lib/lumo-api-client/core/encryption.js";
-import {
   generateRequestId,
   generateRequestKey,
   RequestEncryptionParams,
-} from "@lumo/lib/lumo-api-client/core/encryptionParams.js";
+  postProcessTitle,
+} from "@lumo/lib/lumo-api-client/index.js";
+import { extractTitleSourceText } from "@lumo/lib/lumo-api-client/core/title-generation.js";
+import { toChatCompletionsBody } from "@lumo/lib/lumo-api-client/core/chat-completions.js";
+import type {
+  LumoApiGenerationRequest,
+  ChatCompletionsFunctionTool,
+} from "@lumo/types-api.js";
+import type { LumoClientType } from "@lumo/types-api.js";
 import { logger } from "../app/logger.js";
 import { getMetrics } from "../app/metrics.js";
 import {
@@ -32,13 +38,21 @@ import {
   type LumoUsage,
   type ChatResult,
   type ProtonApiError,
+  type FinishState,
 } from "./types.js";
+import {
+  recordOverflow,
+  recordPromptUsage,
+  resolveRequestBudget,
+} from "./request-budget.js";
 import {
   buildChatCompletionsBody,
   LUMO_CHAT_ENDPOINT,
   type LumoCompletionTarget,
-} from "./v2-body.js";
-import { V2StreamProcessor } from "./v2-stream.js";
+  type FunctionTool,
+} from "../proton/chat-completions-body.js";
+import { decryptToolCallFrame } from "../proton/tool-call-frame.js";
+import { V2StreamProcessor } from "../proton/chat-completions-stream.js";
 import { selectNativeTools } from "./native-tools.js";
 import {
   backoffSleep,
@@ -48,15 +62,19 @@ import {
   paceOutgoingRequest,
   type PacingPlan,
 } from "./pacer.js";
-import { asksForWeb } from "./web-intent.js";
+import { fromWireToolName } from "../api/tools/agent-skill-alias.js";
 import {
   getInstructionsConfig,
   getServerInstructionsConfig,
   getLogConfig,
   getConfigMode,
   getCustomToolsConfig,
+  tryGetServerConfig,
+  getClientType,
   getEnableWebSearch,
   getEnableImageTools,
+  getImageToolsLoopCap,
+  getImagesDelivery,
   getServerConfig,
   getPacingConfig,
 } from "../app/config.js";
@@ -65,26 +83,32 @@ import {
   isToolCallNarration,
   isBounceableBlankReply,
 } from "../api/tools/announce.js";
-import { estimatePromptTokens } from "../app/token-estimate.js";
+import {
+  estimateImageTokens,
+  estimatePromptTokens,
+} from "../app/token-estimate.js";
 import { injectInstructionsIntoTurns } from "./instructions.js";
 import {
   NativeToolCallProcessor,
   type NativeToolCallResult,
 } from "../api/tools/native-tool-call-processor.js";
-import { postProcessTitle } from "@lumo/lib/lumo-api-client/utils.js";
 import {
   bytesToBase64,
   countImages,
   encryptTurnImages,
   generatedImageMarkdown,
+  generatedImageReference,
   hasPlaintextImages,
   imagePayloadChars,
+  limitImages,
   lumoImageMarker,
-  prepareImageTurns,
-  stripImagesForTitle,
   selectImageTools,
-} from "./images.js";
+  stripImages,
+} from "../proton/image-encryption.js";
 import { compactTurns } from "./compaction.js";
+import { persistGeneratedImage } from "../app/generated-images.js";
+import { dropCollidingClientTools, hasHostWebTools } from "./native-tools.js";
+import { detectRepeatedToolCall, buildStuckWarning } from "./repeat-guard.js";
 
 /** Native image tool arguments (describe/edit take an image_id) written as text. */
 const IMAGE_ARGS_AS_TEXT_RE = /"image_id"\s*:\s*"/;
@@ -107,7 +131,22 @@ interface CompletionResult {
   reasoning: string;
   usage?: LumoUsage;
   native: NativeToolCallResult;
+  /** Why the reply ended; maps to the OpenAI finish_reason. */
+  finishState: FinishState;
+  /** Upstream overflow message when finishState is 'length'
+   * (upstream requestCalibration.ts parseRequestedTokens feeds the
+   * real prompt size back into the conversation's calibration). */
+  overflowMessage?: string;
+  /** Local estimate the request was planned against (calibration input). */
+  estimatedPromptTokens?: number;
+  /** Server ended the completion at its hard output-token cap
+   * (16384 observed); with reasoning on, thinking usually consumed
+   * the whole budget. Drives the thinking-cap guard in chatWithHistory. */
+  outputCapHit?: boolean;
 }
+
+/** Terminal states of a completion; maps to OpenAI finish_reason. */
+export type { FinishState } from "./types.js";
 
 /** Build the bounce instruction: config text + the misrouted tool call as JSON example.
  *  Includes the prefix in the example JSON so Lumo outputs it correctly. */
@@ -136,6 +175,16 @@ function buildBounceInstruction(toolCall: ParsedToolCall): string {
 const TRANSIENT_COMPLETION_ERROR_RE =
   /(timed out waiting for capacity|please try again|temporarily unavailable|overloaded|fetch failed|network|econnreset|econnrefused|etimedout|epipe|socket hang up|terminated|aborted|timed out waiting for response data)/i;
 
+/** Observed server-side completion cap (slot-3023 log, 2026-12-12: two
+ * generations ended at exactly 16384 completion_tokens with
+ * reasoning_tokens >= 16331 and 0-162 chars of visible reply). The cap
+ * counts ALL output tokens of one completion — reasoning, visible text
+ * and tool-call arguments — per turn, not per channel; thinking is just
+ * the usual dominant consumer. Neither the wire nor any upstream client
+ * sends max_tokens, so this is a Proton-side limit a request cannot
+ * raise. Used only for detection and honest finish_reason surfacing. */
+const OUTPUT_TOKEN_CAP = 16384;
+
 /** Attached by processStream: whether output was already streamed to the client. */
 interface RetryableErrorInfo {
   hadPartialOutput?: boolean;
@@ -156,6 +205,31 @@ function buildAnnounceBounceInstruction(): string {
   return (
     "Note: your last message announced a tool action but did not emit a tool call. " +
     "Output the tool call NOW as JSON text in a ```json code block. No preamble."
+  );
+}
+
+/** Footer appended to the reply when this turn ended at the output-token
+ * cap. The cap counts ALL output of one completion (reasoning, visible
+ * text, tool-call args), so the hint names the dominant consumer the
+ * usage chunk actually reports — "your thinking ate the budget" when it
+ * did, "this turn was too long" when it didn't. Never "continue where
+ * you stopped": the next request needs a shorter path, not a rerun. */
+function buildOutputCapFooter(reasoningTokens: number | undefined): string {
+  if (
+    reasoningTokens !== undefined &&
+    reasoningTokens >= OUTPUT_TOKEN_CAP / 2
+  ) {
+    return (
+      "\n\n[System] Your thinking block consumed the entire output budget for this " +
+      "reply (server cap: 16384 completion tokens per turn), so the answer was cut " +
+      "before it started. Answer again, drastically shorter: skip or condense the " +
+      "reasoning and give the final response directly."
+    );
+  }
+  return (
+    "\n\n[System] This reply hit the server's output-token cap (16384 completion " +
+    "tokens per turn) and was cut off. Answer again, drastically shorter: give the " +
+    "essential result directly, drop elaboration."
   );
 }
 
@@ -188,6 +262,11 @@ export class LumoClient {
       onChunk?: (content: string) => void;
       onReasoning?: (content: string) => void;
       suppressBounce: boolean;
+      expectedToolNames?: ReadonlySet<string>;
+      /** Labels for Cloud-native tool activity (web_search & friends),
+       * delivered as self-contained "packets" (newline-delimited) through
+       * the same callback the routes wire into the thinking channel. */
+      onNativeActivity?: (label: string) => void;
     },
   ): Promise<CompletionResult> {
     const reader = stream.getReader();
@@ -195,6 +274,12 @@ export class LumoClient {
     const processor = new V2StreamProcessor();
     const nativeToolProcessor = new NativeToolCallProcessor(
       opts.suppressBounce,
+      opts.expectedToolNames,
+      // Wrap as a standalone packet: leading newline when reasoning text is
+      // mid-stream, trailing newline so subsequent reasoning starts fresh.
+      opts.onNativeActivity
+        ? (label) => opts.onNativeActivity?.(`\n[${label}]\n`)
+        : undefined,
     );
 
     let content = "";
@@ -203,6 +288,14 @@ export class LumoClient {
     let suppressChunks = false;
     let abortEarly = false;
     let streamEnded = false;
+    let finishState: FinishState = "stop";
+    let overflowMessage: string | undefined;
+    // Set by the usage chunk: the server hard-caps completions at
+    // THINKING_OUTPUT_CAP tokens; at that point reasoning has usually
+    // consumed the whole budget and the reply is empty or cut mid-sentence.
+    let outputCapHit = false;
+    // File paths of generated images, appended after the reply (footer).
+    const pendingDiskNotes: string[] = [];
 
     // Response chunks (text and image) share one AEAD associated-data string
     // (upstream transforms/decrypt.ts); a divergence here silently breaks decryption.
@@ -251,8 +344,14 @@ export class LumoClient {
             reasoning += text;
             opts.onReasoning?.(text);
           } else if (msg.target === "tool_call") {
-            // Complete tool call (custom-tool misroute path); emitted by finalize().
-            if (nativeToolProcessor.feedToolCall(msg.content)) {
+            // Complete tool call; emitted by finalize(). With U2L the scheduler
+            // encrypts client-tool arguments into ciphertext strings inside the
+            // frame; decryptToolCallFrame mirrors the upstream transform and
+            // passes non-encrypted frames through untouched.
+            const frame = await decryptToolCallFrame(msg.content, (text) =>
+              decrypt(text, true),
+            );
+            if (nativeToolProcessor.feedToolCall(frame)) {
               suppressChunks = true;
               abortEarly = true;
             }
@@ -260,6 +359,12 @@ export class LumoClient {
           break;
         }
         case "server_tool_call": {
+          // Client tools ride the delta.tool_calls channel (upstream executes
+          // them from the delta accumulator); the chat.tool_call announce/
+          // dispatch pair would feed the processor twice. Skip it.
+          if (opts.expectedToolNames?.has(msg.name)) {
+            break;
+          }
           // Native tool call (e.g. proton_info); normalize into the tool processor.
           const args =
             msg.arguments !== undefined
@@ -319,15 +424,34 @@ export class LumoClient {
             },
             "Received generated image",
           );
+          const onDisk = persistGeneratedImage(msg.image_id, base64);
           // Client sees markdown with the image; persisted text keeps only Lumo's marker.
           content += `\n\n${lumoImageMarker(msg.image_id, "assistant")}\n\n`;
           if (!suppressChunks) {
-            opts.onChunk?.(generatedImageMarkdown(msg.image_id, base64));
+            const useReference =
+              getImagesDelivery() === "reference" && !!onDisk;
+            opts.onChunk?.(
+              useReference
+                ? generatedImageReference(msg.image_id, `file://${onDisk}`)
+                : generatedImageMarkdown(msg.image_id, base64),
+            );
+            // The file path is appended AFTER the model's reply: image markdown
+            // arrives mid-stream during the tool phase, and a note wedged
+            // between it and the reply read as part of the answer.
+            if (onDisk && !useReference) {
+              pendingDiskNotes.push(onDisk);
+            }
           }
           break;
         }
         case "usage":
           usage = msg.usage;
+          if (
+            typeof usage?.completion_tokens === "number" &&
+            usage.completion_tokens >= OUTPUT_TOKEN_CAP
+          ) {
+            outputCapHit = true;
+          }
           if (usage?.remaining_limits) {
             const gauges = getMetrics()?.lumoRemainingLimits;
             for (const [bucket, remaining] of Object.entries(
@@ -350,8 +474,36 @@ export class LumoClient {
           }
           break;
         case "harmful":
-          throw new Error("API returned harmful");
+          // Upstream streams a harmful event and ends normally (the UI shows
+          // its own notice); it does not raise. Ending gracefully surfaces
+          // finish_reason: content_filter to OpenAI clients instead of a
+          // mid-stream error, matching what they expect.
+          finishState = "content_filter";
+          abortEarly = true;
+          break;
         case "error":
+          // Upstream maps the context-length error code to a distinct client
+          // event, not a crash: end gracefully so OpenAI clients receive
+          // finish_reason: length with the partial content they already saw.
+          if (msg.code === "context_length_exceeded") {
+            finishState = "length";
+            overflowMessage = msg.message ?? undefined;
+            abortEarly = true;
+            break;
+          }
+          // Quota exhausted (webapp MaxModelAvailability/
+          // unavailable_limit_reached): the webapp pauses the composer and
+          // waits; throwing here made OpenCode retry immediately and burn
+          // further requests. End the stream gracefully with the quota
+          // error surfaced as finish reason, so the agent stops.
+          if (
+            msg.code === "unavailable_limit_reached" ||
+            /limit.{0,20}reached/i.test(msg.message ?? "")
+          ) {
+            finishState = "limit_reached";
+            abortEarly = true;
+            break;
+          }
           throw new Error(
             `API returned error${msg.message ? `: ${msg.message}` : ""}`,
           );
@@ -386,11 +538,20 @@ export class LumoClient {
       }
 
       nativeToolProcessor.finalize();
+      // Footer: image file paths AFTER the model's reply, one line each.
+      if (pendingDiskNotes.length > 0 && !suppressChunks) {
+        opts.onChunk?.(
+          `\n\n${pendingDiskNotes.map((p) => `[image file: ${p}]`).join("\n")}\n\n`,
+        );
+      }
       return {
         content,
         reasoning,
         usage,
         native: nativeToolProcessor.getResult(),
+        finishState,
+        overflowMessage,
+        outputCapHit,
       };
     } catch (error) {
       // Clean retry (nothing emitted) vs. mid-answer failure.
@@ -459,6 +620,8 @@ export class LumoClient {
       tier: LumoModelTier;
       enableReasoning: boolean;
       tools: ToolName[];
+      /** Native-mode client function tools riding the request tools array. */
+      clientTools?: FunctionTool[];
       enableEncryption: boolean;
       target: LumoCompletionTarget;
       onChunk?: (content: string) => void;
@@ -466,6 +629,8 @@ export class LumoClient {
       suppressBounce: boolean;
       /** Classified from the RAW turns before instruction injection. */
       plan: PacingPlan;
+      /** Feeds per-conversation calibration from real prompt_tokens. */
+      conversationId?: string;
     },
   ): Promise<CompletionResult> {
     let processedTurns = turns;
@@ -502,29 +667,64 @@ export class LumoClient {
       );
     }
 
-    const body = buildChatCompletionsBody({
-      turns: processedTurns,
-      tier: params.tier,
+    // Native tools win name collisions with host tools (native-tools.ts):
+    // filter BEFORE merging so the wire never carries two same-named schemas
+    // and expectedToolNames below stays consistent with what was advertised.
+    const mergedClientTools = dropCollidingClientTools(
+      params.clientTools,
+      params.tools,
+    );
+    // The request body is built by the synced upstream
+    // builder (toChatCompletionsBody), not our local dialect. Server tools
+    // ride request.options.tools; client (agent) tools ride options.clientTools
+    // so upstream's ordering ([...server, ...client]) and shapes apply.
+    const generationRequest: LumoApiGenerationRequest = {
+      type: "generation_request",
+      turns: processedTurns as unknown as LumoApiGenerationRequest["turns"],
+      options: { tools: params.tools },
+      ...(encryption
+        ? {
+            request_key: encryption.requestKeyEncB64,
+            request_id: encryption.requestId,
+          }
+        : {}),
+    };
+    const body = toChatCompletionsBody(generationRequest, {
+      modelTier: params.tier,
       enableReasoning: params.enableReasoning,
-      tools: params.tools,
-      encryption,
-      encrypted: params.enableEncryption,
-      target: params.target,
+      clientTools: (mergedClientTools ??
+        []) as unknown as ChatCompletionsFunctionTool[],
+      // Headless: pin the configured identity (server.clientType, default
+      // lumo_desktop). The upstream default (isDesktopEnvironment()
+      // ? LumoDesktop : Frontend) would always resolve to 'frontend' in Node.
+      clientType: getClientType() as LumoClientType,
+      ...(params.target ? { target: params.target } : {}),
+      ...(encryption
+        ? {
+            requestKey: encryption.requestKeyEncB64,
+            requestId: encryption.requestId,
+          }
+        : {}),
     });
 
-    // Proton doesn't report prompt_tokens; estimate from request body so
-    // clients like OpenCode can make compaction decisions. Image payloads are
-    // excluded: base64 bytes are not text tokens and would trigger early compaction.
+    // Byte-based estimate, used ONLY as fallback when the usage chunk
+    // carries no prompt_tokens. Images count flat per image (upstream
+    // estimateRequestContextUsage); their base64 payload is subtracted
+    // because it is not text.
+    const imageCount = countImages(processedTurns);
     const bytes = Math.max(
       0,
       Buffer.byteLength(JSON.stringify(body), "utf8") -
         imagePayloadChars(processedTurns),
     );
-    const estimatedPromptTokens = estimatePromptTokens(
-      bytes,
-      getServerConfig().promptTokenEstimation,
-      getServerConfig().promptTokenEstimationFactor ?? 1.0,
-    );
+    // Server-only knobs; outside the server (CLI) degrade to schema defaults.
+    const serverConfig = tryGetServerConfig();
+    const estimatedPromptTokens =
+      estimatePromptTokens(
+        bytes,
+        serverConfig?.promptTokenEstimation ?? "auto",
+        serverConfig?.promptTokenEstimationFactor ?? 1.0,
+      ) + estimateImageTokens(imageCount);
 
     // Human-like pacing; the caller classified the plan from the raw turns.
     await paceOutgoingRequest(params.plan);
@@ -550,14 +750,58 @@ export class LumoClient {
           onChunk: params.onChunk,
           onReasoning: params.onReasoning,
           suppressBounce: params.suppressBounce,
+          expectedToolNames: new Set(
+            (mergedClientTools ?? []).map((t) =>
+              fromWireToolName(t.function.name),
+            ),
+          ),
+          // Cloud-native tool activity rides the reasoning channel: the
+          // routes wire onReasoning into the thinking/reasoning event stream,
+          // so web_search & co. render live (ThinkingPath behavior).
+          onNativeActivity: params.onReasoning,
         });
 
         if (params.target === "message")
           noteResponseVolume(result.content.length);
 
+        // Proton reports the real prompt_tokens in the `usage` SSE chunk.
+        // Take it; fall back to the byte estimate only when it is absent,
+        // and log real vs estimated so the estimator can be verified
+        // against real traffic.
         if (result.usage) {
-          result.usage.prompt_tokens = estimatedPromptTokens;
+          const realPromptTokens = result.usage.prompt_tokens;
+          const hasReal =
+            typeof realPromptTokens === "number" && realPromptTokens > 0;
+          if (hasReal && estimatedPromptTokens > 0) {
+            logger.debug(
+              {
+                realPromptTokens,
+                estimatedPromptTokens,
+                ratio: Number(
+                  (realPromptTokens / estimatedPromptTokens).toFixed(3),
+                ),
+              },
+              "prompt token calibration sample",
+            );
+            // Upstream requestCalibration.ts recordPromptUsage: blend
+            // the real/estimate ratio into the per-conversation calibration
+            // so future budgets compare local units against the real window.
+            if (params.conversationId && params.target === "message") {
+              recordPromptUsage(
+                params.conversationId,
+                estimatedPromptTokens,
+                realPromptTokens,
+              );
+            }
+          }
+          if (!hasReal) {
+            result.usage.prompt_tokens = estimatedPromptTokens;
+          }
         }
+
+        // The local estimate survives on the result so the overflow path
+        // (recordOverflow) can calibrate even when usage was absent.
+        result.estimatedPromptTokens = estimatedPromptTokens;
 
         return result;
       } catch (error) {
@@ -624,7 +868,7 @@ export class LumoClient {
       endpoint = LUMO_CHAT_ENDPOINT,
       requestTitle = false,
       instructions,
-      injectInstructionsInto = "first",
+      injectInstructionsInto = "first" as "first" | "last" | "system",
       modelTier = this.defaultOptions?.modelTier ?? "auto",
       enableReasoning = this.defaultOptions?.enableReasoning ?? false,
       onReasoning = this.defaultOptions?.onReasoning,
@@ -632,25 +876,56 @@ export class LumoClient {
       enableDescribeImageTool = this.defaultOptions?.enableDescribeImageTool ?? false,
       coachAnnounceWithoutTool = this.defaultOptions
         ?.coachAnnounceWithoutTool ?? false,
+      clientTools = this.defaultOptions?.clientTools,
+      conversationId,
     } = options;
 
-    // Routing config: auto (default) defers to the caller's useNativeTools flag
-    // (routes pass !ctx.hasCustomTools), always/never force the behavior.
-    const routingMode = getServerConfig().customTools.routing.nativeTools;
-    const useNativeTools =
-      routingMode === "always"
-        ? true
-        : routingMode === "never"
-          ? false
-          : (options.useNativeTools ?? true);
-    const coachAnnounce = coachAnnounceWithoutTool && !isBounce;
+    // Native mode turns off the legacy heuristics. These config sections are
+    // server-only; the CLI gets undefined and falls back to the defaults.
+    const serverConfig = tryGetServerConfig();
+    // Native transport when the server config says so; the CLI opts in per
+    // call by passing clientTools (nothing to honor otherwise).
+    const nativeMode =
+      clientTools !== undefined &&
+      (serverConfig?.customTools.mode ?? "native") === "native";
+    const activeClientTools = nativeMode ? clientTools : undefined;
+    const coachAnnounce = coachAnnounceWithoutTool && !isBounce && !nativeMode;
+
+    // Repeat guard: agent tool loops close OUTSIDE the proxy. Fires only on
+    // ACTIONABLE repeated results (definitive empty-success, failure, uniform
+    // success); inconclusive ones ("still running") repeat legitimately. The
+    // warning carries the last result verbatim so the model can judge false
+    // flags itself. Rides the non-persisted instruction channel.
+    const repeatThreshold =
+      serverConfig?.customTools.recovery.repeatWarnThreshold ?? 3;
+    const stuckCall =
+      repeatThreshold > 0 && !isBounce
+        ? detectRepeatedToolCall(turns, repeatThreshold)
+        : null;
+    let stuckInstruction: string | undefined;
+    if (stuckCall) {
+      logger.warn(
+        { tool: stuckCall.name, count: stuckCall.count, kind: stuckCall.kind },
+        "Detected stuck tool-call loop; warning the model",
+      );
+      stuckInstruction = buildStuckWarning(stuckCall);
+    }
+
+    // Routing config (upstream lumo-api-client chat-completions.ts):
+    // server-side native tools and client function tools ride ONE request —
+    // `[...serverTools, ...clientTools]`, server tools first. The old "auto"
+    // (hide natives when the client brings tools) starved the model: agents
+    // with their own image/web tools fell back to them instead of Lumo's
+    // natives. "auto" now always advertises natives; "never" opts out.
+    const routingMode = serverConfig?.customTools.routing.nativeTools ?? "auto";
+    const useNativeTools = routingMode === "never" ? false : true;
     // Coach-announce holds back bounce-worthy openings (blank reply, dangling
     // colon, narrated tool call) so the client never sees them. Those calls
     // settle within the hold window; past it the reply can no longer bounce,
     // so the rest streams live instead of arriving as a lump. 0 disables the
     // hold entirely.
     const holdWindowChars =
-      getServerConfig().customTools.recovery.holdWindowChars;
+      serverConfig?.customTools.recovery.holdWindowChars ?? 0;
     const bufferedChunks: string[] = [];
     let holding = coachAnnounce && holdWindowChars > 0;
     const flushHeld = () => {
@@ -673,13 +948,14 @@ export class LumoClient {
         }
       : onChunk;
 
-    // Images: add <lumo-image> markers to the text and apply the most-recent-images
-    // limit. Done before instruction injection so an image-only user turn still has
-    // content to inject into. The original `turns` stay untouched (bounce re-prepares).
+    // Images: keep only the most recent N (maxImagesPerRequest, default
+    // MAX_IMAGES_PER_REQUEST). Done before instruction injection so an
+    // image-only user turn still has content to inject into. The original
+    // `turns` stay untouched (bounce re-limits).
     let preparedTurns = turns;
     const imageCount = countImages(turns);
     if (imageCount > 0) {
-      const prepared = prepareImageTurns(turns, maxImagesPerRequest);
+      const prepared = limitImages(turns, maxImagesPerRequest);
       const sent = countImages(prepared);
       logger.info(
         { images: sent, dropped: imageCount - sent },
@@ -721,7 +997,7 @@ export class LumoClient {
       : options.imageToolsOverride
         ? options.imageToolsOverride
         : !isBounce
-          ? selectImageTools(turns, instructions)
+          ? selectImageTools(turns, instructions, getImageToolsLoopCap())
           : [];
     if (offerImageTools.length > 0)
       logger.info(
@@ -729,11 +1005,21 @@ export class LumoClient {
         "Offering image tools on this request",
       );
 
-    // Web tools: always in plain chat; in agent mode (client tools, useNativeTools
-    // false) only when the user asks for something online, never on bounces.
+    // Web tools follow the upstream client contract (lumo-api-client
+    // getTools): externalTools ride EVERY request while the config toggle is
+    // on — no intent gating. The old asksForWeb heuristic starved skill-driven
+    // research: a loaded skill instructs the model to search, but the tool
+    // was only advertised when the user's message contained trigger words,
+    // so Lumo reported "web search toggle OFF" mid-research. The config
+    // toggle (enableWebSearch) remains the single budget control.
+    //
+    // EXCEPTION: when the client brings its OWN web fetch/search tools
+    // (OpenCode webfetch/websearch), the native web pair is withheld —
+    // functional duplicates invite misrouted calls.
+    // weather/stock/cryptocurrency still ride along (no host equivalents).
     const offerWebTools =
       getEnableWebSearch() &&
-      (useNativeTools || (!isBounce && asksForWeb(turns, instructions)));
+      !(nativeMode && hasHostWebTools(activeClientTools));
     if (offerWebTools && !useNativeTools)
       logger.info("Offering web search tools on this agent request");
 
@@ -753,36 +1039,60 @@ export class LumoClient {
       tools.push(DESCRIBE_IMAGE_TOOL);
     }
 
+    // Budget-driven compaction (upstream requestBudget.ts). Only when
+    // the caller identified the conversation; stateless requests keep the
+    // legacy turn-window heuristic.
+    const requestBudget = conversationId
+      ? resolveRequestBudget({
+          modelTier,
+          reasoning: enableReasoning,
+          conversationId,
+        })
+      : undefined;
+
     // Inject instructions at the last moment (kept out of persisted turns).
-    const turnsWithInstructions = instructions
+    // The stuck-loop warning rides the same non-persisted channel.
+    const effectiveInstructions = [instructions, stuckInstruction]
+      .filter(Boolean)
+      .join("\n\n");
+    const turnsWithInstructions = effectiveInstructions
       ? injectInstructionsIntoTurns(
-          compactTurns(preparedTurns),
-          instructions,
+          compactTurns(preparedTurns, requestBudget),
+          effectiveInstructions,
           injectInstructionsInto,
         )
-      : compactTurns(preparedTurns);
+      : compactTurns(preparedTurns, requestBudget);
 
     // Classify before injection: the injected block would defeat the
     // [Tool Result: prefix check and inflate the typing measurement.
     const pacingPlan = classifyTurnPacing(turns, isBounce);
 
     // Title generation is a separate, concurrent, non-fatal completion.
-    // Only at the top level: a bounce must not launch its own title request.
-    const titleTurns = stripImagesForTitle(preparedTurns);
+    // The title request carries the extracted source text (user turns, capped
+    // lines), never the full history, and runs on the lite tier regardless of
+    // the conversation's model. Images are stripped first so markers never
+    // leak into the title source.
+    const titleSource = extractTitleSourceText(stripImages(preparedTurns));
     const titlePromise =
-      requestTitle &&
-      !isBounce &&
-      titleTurns.some((t) => t.role === Role.User)
-        ? this.runCompletion(titleTurns, {
-            endpoint,
-            tier: modelTier,
-            enableReasoning: false,
-            tools: [],
-            enableEncryption,
-            target: "title",
-            suppressBounce: true,
-            plan: { kind: "aux" },
-          }).catch((error) => {
+      requestTitle && !isBounce && titleSource
+        ? this.runCompletion(
+            [
+              {
+                role: Role.User,
+                content: titleSource,
+              },
+            ],
+            {
+              endpoint,
+              tier: "lumo-lite",
+              enableReasoning: false,
+              tools: [],
+              enableEncryption,
+              target: "title",
+              suppressBounce: true,
+              plan: { kind: "aux" },
+            },
+          ).catch((error) => {
             logger.warn({ error }, "Title generation failed");
             return null;
           })
@@ -793,12 +1103,14 @@ export class LumoClient {
       tier: modelTier,
       enableReasoning,
       tools,
+      clientTools: activeClientTools,
       enableEncryption,
       target: "message",
       onChunk: mainOnChunk,
       onReasoning,
       suppressBounce: isBounce,
       plan: pacingPlan,
+      conversationId,
     });
 
     logger.debug(
@@ -809,6 +1121,82 @@ export class LumoClient {
       },
       "Lumo completion usage",
     );
+
+    // Upstream requestCalibration.ts recordOverflow: an overflow
+    // recalibrates the conversation so the NEXT request plans smaller
+    // budgets. We surface finish_reason: length either way (OpenCode
+    // compacts on its side); this only closes the loop on our estimates.
+    if (main.finishState === "length" && conversationId) {
+      const estimated =
+        main.usage?.prompt_tokens ?? main.estimatedPromptTokens ?? 0;
+      recordOverflow(conversationId, estimated, main.overflowMessage);
+      logger.warn(
+        {
+          conversationId,
+          estimated,
+          overflowMessage: main.overflowMessage,
+        },
+        "Context length exceeded; calibration raised for this conversation",
+      );
+    }
+
+    // Output-cap guard: the server ended this completion at its hard
+    // per-turn output cap (16384 completion tokens — reasoning, visible
+    // text and tool-call args all count). The reply is empty or severed
+    // mid-sentence; "stop" would tell the agent everything is fine.
+    // Surface it as length AND tell the model, in-band, how to avoid the
+    // repeat — the next request with the same history needs a shorter
+    // path, not a continuation of the same overlong turn.
+    if (
+      main.outputCapHit &&
+      main.finishState === "stop" &&
+      main.native.clientToolCalls.length === 0 &&
+      !main.native.toolCall
+    ) {
+      const reasoningTokens =
+        main.usage?.completion_tokens_details?.reasoning_tokens;
+      logger.warn(
+        {
+          conversationId,
+          completionTokens: main.usage?.completion_tokens,
+          reasoningTokens,
+          reasoningPresent: Boolean(main.reasoning),
+          contentLength: main.content.length,
+        },
+        "Completion hit the server output-token cap; surfacing as length",
+      );
+      main.finishState = "length";
+      main.overflowMessage =
+        "Generation ended at the server's completion-token cap; this turn's " +
+        "total output (reasoning included) exhausted the budget.";
+      const footer = buildOutputCapFooter(reasoningTokens);
+      main.content += footer;
+      onChunk?.(footer);
+    }
+
+    // Quota transparency (upstream usageLimitsStore): one line per
+    // request with what Proton actually booked, so a burn-down is visible
+    // in logs instead of only in Prometheus gauges.
+    if (main.usage) {
+      const u = main.usage;
+      const cached = u.prompt_tokens_details?.cached_tokens ?? 0;
+      logger.info(
+        {
+          conversationId,
+          tier: modelTier,
+          category: u.applied_limit_category,
+          promptTokens: u.prompt_tokens,
+          cachedTokens: cached,
+          freshTokens:
+            typeof u.prompt_tokens === "number"
+              ? u.prompt_tokens - cached
+              : undefined,
+          completionTokens: u.completion_tokens,
+          remaining: u.remaining_limits,
+        },
+        "Lumo quota usage",
+      );
+    }
 
     if (logConfig.messageContent) {
       const responsePreview =
@@ -912,6 +1300,10 @@ export class LumoClient {
         ? main.native.failed
         : undefined,
       misrouted: main.native.misrouted,
+      clientToolCalls: main.native.clientToolCalls.length
+        ? main.native.clientToolCalls
+        : undefined,
+      finishState: main.finishState,
     };
   }
 }

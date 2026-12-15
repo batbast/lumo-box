@@ -1,64 +1,30 @@
 /**
- * Authentication module for lumo-tamer
+ * Authentication module for lumo-box
  *
  * Usage (via CLI):
- *   tamer auth                - Open /auth (Proton sign-in)
- *   tamer auth session-fork   - Sign in via account.proton.me in your browser (recommended)
- *   tamer auth login          - Password SRP (scripts)
- *   tamer auth browser        - Sidecar / CDP extract
- *   tamer auth login-captcha  - Login with CAPTCHA support
- *   tamer auth status
+ *   lumo_box auth                - Open /auth (Proton sign-in, like the desktop app)
+ *   lumo_box auth session-fork   - Sign in via account.proton.me in your browser (recommended)
+ *   lumo_box auth login-captcha  - Login with CAPTCHA support
+ *   lumo_box auth status
  *
  * Updates config.yaml with selected values after successful auth.
  */
 
-import { authMethodSchema, getConversationsConfig } from '../app/config.js';
+import { authMethodSchema } from '../app/config.js';
 import { logger } from '../app/logger.js';
-import { runBrowserAuthentication } from './browser/authenticate.js';
-import { runLoginAuthentication } from './login/authenticate.js';
 import { isDesktopLoginNeededError, beginDesktopLogin, checkDesktopLogin } from './desktop-login.js';
 import { runLoginCaptchaAuthentication } from './login-captcha/authenticate.js';
 import { runSessionForkAuthentication } from './session-fork/authenticate.js';
 import { AuthProvider } from './providers/index.js';
 import { printStatus, printSummary, runStatus } from './status.js';
 import { updateAuthConfig } from './update-config.js';
-import { sidecarTeardownHint } from './sidecar.js';
 import { print } from '../app/terminal.js';
 import { openInSystemBrowser } from '../app/open-url.js';
 import { getServerConfig } from '../app/config.js';
 import { PORTS } from '../app/const.js';
 
-interface BrowserAuthResult {
-  cdpEndpoint: string;
-}
-
-async function authenticateBrowser(): Promise<BrowserAuthResult> {
-  const result = await runBrowserAuthentication();
-
-  // Log warnings
-  for (const warning of result.warnings) {
-    logger.warn(warning);
-  }
-
-  // Summary
-  const syncEnabled = getConversationsConfig().enableSync;
-  if (!syncEnabled) {
-    logger.info('Sync disabled - encryption keys not fetched');
-  } else if (result.tokens.keyPassword) {
-    logger.info('Extended auth data extracted - conversation persistence enabled');
-  } else {
-    logger.warn('Conversation persistence will use local-only encryption');
-  }
-
-  return { cdpEndpoint: result.cdpEndpoint };
-}
-
-/**
- * Run the auth command with the given arguments.
- * Called from CLI after config/logger are initialized.
- */
 function localAuthUrl(): string {
-  return `http://127.0.0.1:${getServerConfig().port || PORTS.TAMER}/auth`;
+  return `http://127.0.0.1:${getServerConfig().port || PORTS.BOX}/auth`;
 }
 
 function offerLocalAuthPage(): void {
@@ -74,47 +40,37 @@ function offerLocalAuthPage(): void {
 export async function runAuthCommand(argv: string[]): Promise<void> {
   const subArg = argv[0];
 
-  // Handle status subcommand
   if (subArg === 'status') {
     return runStatus();
   }
 
-  print('=== lumo-tamer authentication ===\n');
+  print('=== lumo-box authentication ===\n');
 
   if (!subArg) {
     offerLocalAuthPage();
-    print('The server must be running (`tamer server`). Sign in on that page.');
-    print('Fallbacks: tamer auth session-fork | tamer auth login | tamer auth browser | tamer auth login-captcha');
+    print('The server must be running (`lumo_box server`). Sign in on that page.');
+    print('Fallbacks: lumo_box auth session-fork | lumo_box auth login-captcha');
     return;
   }
 
   const method = authMethodSchema.safeParse(subArg).data;
   if (!method) {
     print(`Unknown method: ${subArg}`);
-    print('Use: tamer auth | tamer auth session-fork | tamer auth login | tamer auth browser | tamer auth login-captcha | tamer auth status');
+    print('Use: lumo_box auth | lumo_box auth session-fork | lumo_box auth login-captcha | lumo_box auth status');
     process.exit(1);
   }
 
   print(`Auth method: ${method}\n`);
 
   try {
-    let cdpEndpoint: string | undefined;
     let persistedMethod = method;
 
     switch (method) {
-      case 'browser': {
-        const result = await authenticateBrowser();
-        cdpEndpoint = result.cdpEndpoint;
-        break;
-      }
       case 'login': {
         try {
-          const login = await runLoginAuthentication();
-          persistedMethod = login.method;
-          if (login.sync) {
-            logger.info('Conversation sync enabled for this login');
-          } else {
-            logger.warn('Login succeeded without Lumo scope; conversation sync is off');
+          const login = await runSessionForkAuthentication();
+          for (const warning of login.warnings) {
+            logger.warn(warning);
           }
         } catch (error) {
           if (!isDesktopLoginNeededError(error)) throw error;
@@ -155,11 +111,7 @@ export async function runAuthCommand(argv: string[]): Promise<void> {
     logger.flush();
     await new Promise(resolve => setTimeout(resolve, 100));
 
-    const usedCdp = Boolean(cdpEndpoint);
-    updateAuthConfig({
-      method: persistedMethod,
-      ...(usedCdp ? { cdpEndpoint, launch: false } : {}),
-    });
+    updateAuthConfig({ method: persistedMethod });
 
     // Show status after extraction - reload from vault
     const provider = await AuthProvider.create();
@@ -167,11 +119,7 @@ export async function runAuthCommand(argv: string[]): Promise<void> {
     printStatus(status);
     printSummary(status, provider);
 
-    print('\nYou can now run: tamer or tamer server');
-    if (usedCdp) {
-      print('');
-      print(sidecarTeardownHint());
-    }
+    print('\nYou can now run: lumo_box or lumo_box server');
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     logger.error({ err: error }, `Authentication failed: ${message}`);

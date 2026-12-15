@@ -25,19 +25,18 @@ import {
   generateResponseId,
   generateItemId,
   mapToolCallsForPersistence,
+  mapClientToolCalls,
   tryExecuteCommand,
   setSSEHeaders,
   nowEpoch,
   runCompletionAndPersist,
   type ToolCallForPersistence,
 } from "../shared.js";
-import {
-  sendServerError,
-  isAuthError,
-  sendAuthRequired,
-} from "../../error-handler.js";
+import { respondToRouteError } from "../../error-handler.js";
 import { getMetrics } from "../../../app/metrics.js";
 import { resolveRequestTier } from "../../request-prep.js";
+import type { FunctionTool } from "../../../proton/chat-completions-body.js";
+import { runSkillCompletionLoop } from "../skill-completion.js";
 
 // ── Output building ────────────────────────────────────────────────
 
@@ -186,7 +185,9 @@ export async function handleRequest(
   conversationId: ConversationId | undefined,
   streaming: boolean,
   instructions: string | undefined,
-  injectInstructionsInto: "first" | "last",
+  injectInstructionsInto: "first" | "last" | "system",
+  clientTools?: FunctionTool[],
+  projectName?: string,
 ): Promise<void> {
   const id = generateResponseId();
   const itemId = generateItemId();
@@ -307,7 +308,7 @@ export async function handleRequest(
     };
 
     try {
-      const result = await runCompletionAndPersist(
+      const result = await runSkillCompletionLoop(
         deps,
         ctx,
         conversationId,
@@ -321,6 +322,12 @@ export async function handleRequest(
           onReasoning: surfaceThinking ? emitReasoning : undefined,
           maxImagesPerRequest: getImagesConfig().maxImagesPerRequest,
           enableDescribeImageTool: getImagesConfig().enableDescribeImageTool,
+          clientTools,
+          conversationId: conversationId ?? null,
+          projectName,
+          streamText: streaming
+            ? (t: string) => emitter?.emitOutputTextDelta(itemId, 0, 0, t)
+            : undefined,
         },
       );
 
@@ -329,20 +336,62 @@ export async function handleRequest(
         reasoningItemId = reasoningItemId || generateItemId();
       }
       toolCallsForPersist = mapToolCallsForPersistence(
-        processor.toolCallsEmitted,
+        processor.toolCallsEmitted.length > 0
+          ? processor.toolCallsEmitted
+          : (mapClientToolCalls(result.clientToolCalls) ?? []),
       );
+      // Native-path client tool calls accumulate in the client result and
+      // bypass the processor's emitToolCall callback, so their function_call
+      // events were never sent on this stream. The legacy path already
+      // emitted live (toolCallsEmitted non-empty).
+      if (
+        emitter &&
+        processor.toolCallsEmitted.length === 0 &&
+        toolCallsForPersist
+      ) {
+        for (const tc of toolCallsForPersist) {
+          emitter.emitFunctionCallEvents(
+            tc.call_id,
+            tc.call_id,
+            tc.name,
+            tc.arguments,
+            nextOutputIndex++,
+          );
+        }
+      }
       completionTokens = result.usage?.completion_tokens;
+
+      // Quota exhausted: end as a recognizable rate-limit error instead of a
+      // clean response.completed — agents would fire the next request
+      // immediately against the exhausted bucket (webapp pauses instead).
+      if (result.finishState === "limit_reached") {
+        const message =
+          "Lumo quota exhausted for this limit period (upstream unavailable_limit_reached). " +
+          "Wait for the limit window to reset before retrying.";
+        if (emitter) {
+          // Responses-API error event, then end (caller owns res.end()).
+          emitter.emitError(new Error(message));
+          res.statusCode = 429;
+          res.end();
+        } else {
+          res.status(429).json({
+            error: {
+              message,
+              type: "rate_limit_error",
+              code: "unavailable_limit_reached",
+            },
+          });
+        }
+        return;
+      }
     } catch (error) {
-      logger.error({ error }, "Response error");
+      // The Responses emitter does not terminate the stream itself
+      // (unlike the chat-completions one); end() stays with the caller.
       if (emitter) {
-        emitter.emitError(error as Error);
+        respondToRouteError(res, error, { emitter });
         res.end();
       } else {
-        if (isAuthError(error)) {
-          sendAuthRequired(req, res);
-        } else {
-          sendServerError(res);
-        }
+        respondToRouteError(res, error, { req });
       }
       return;
     }
@@ -416,12 +465,12 @@ export async function handleRequest(
       res.json(response);
     }
   } catch (error) {
-    logger.error({ error }, "Error sending response");
+    // Same non-terminating emitter contract as above: end() stays here.
     if (emitter) {
-      emitter.emitError(error as Error);
+      respondToRouteError(res, error, { emitter });
       res.end();
     } else {
-      sendServerError(res);
+      respondToRouteError(res, error, { req });
     }
   }
 }

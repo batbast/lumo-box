@@ -21,10 +21,15 @@ import {
   stripJsonFences,
 } from "../../response-format.js";
 import { getMetrics } from "../../../app/metrics.js";
-import { ChatCompletionEventEmitter } from "./events.js";
+import { ChatCompletionEventEmitter, toOpenAiFinishReason } from "./events.js";
 import type { Turn } from "../../../lumo-client/index.js";
+import type { FinishState } from "../../../lumo-client/types.js";
+import type { FunctionTool } from "../../../proton/chat-completions-body.js";
 import type { ConversationId } from "../../../conversations/types.js";
-import { flattenAndTrackClientTools } from "../../tools/call-id.js";
+import {
+  flattenAndTrackClientTools,
+  generateCallId,
+} from "../../tools/call-id.js";
 import { createStreamingToolProcessor } from "../../tools/streaming-processor.js";
 import {
   extractClientToolNames,
@@ -38,21 +43,24 @@ import {
   toOpenAIChatUsage,
   nowEpoch,
   runCompletionAndPersist,
+  mapClientToolCalls,
 } from "../shared.js";
 import {
-  conversationIdFromUserField,
+  resolveRouteConversation,
+  resolveProjectName,
   invalidModelOrEffort,
+  isAgentInternalTitleRequest,
   isDebugLogging,
   isUserishMessage,
   persistInboundTurns,
   tryPrepareTools,
   resolveRequestTier,
+  augmentWithSkillTools,
 } from "../../request-prep.js";
+import { runSkillCompletionLoop } from "../skill-completion.js";
 import {
   sendInvalidRequest,
-  sendServerError,
-  isAuthError,
-  sendAuthRequired,
+  respondToRouteError,
 } from "../../error-handler.js";
 
 export function createChatCompletionsRouter(
@@ -158,8 +166,6 @@ export function createChatCompletionsRouter(
         );
       }
 
-      const conversationId = conversationIdFromUserField(request.user);
-
       // ===== Convert messages to Lumo turns =====
       // Image parts are decoded here (and remote image URLs downloaded first, when
       // allowed); invalid images are rejected before any side effects.
@@ -172,6 +178,19 @@ export function createChatCompletionsRouter(
           return sendInvalidRequest(res, error.message, error.param ?? "messages", error.code);
         }
         throw error;
+      }
+
+      // ===== Resolve the conversation (see resolveRouteConversation) =====
+      const firstUserTurn = turns.find((t) => t.role === "user");
+      const conversationId = resolveRouteConversation(
+        typeof request.user === "string" ? request.user : undefined,
+        req,
+        firstUserTurn?.content,
+      );
+      if (!conversationId && isAgentInternalTitleRequest(firstUserTurn?.content)) {
+        logger.debug(
+          "Agent-internal title request detected — running stateless",
+        );
       }
 
       // ===== Build instructions (injected in LumoClient, not persisted) =====
@@ -202,11 +221,12 @@ export function createChatCompletionsRouter(
           "invalid_tool_choice",
         );
       }
-      const {
-        tools: effectiveTools,
-        instructions,
-        injectInto,
-      } = prepared.prepared;
+      const augmented = augmentWithSkillTools(
+        prepared.prepared,
+        deps.skillRuntime,
+        systemContent,
+      );
+      const { tools: effectiveTools, instructions, injectInto } = augmented;
 
       persistInboundTurns(deps, conversationId, turns);
 
@@ -221,12 +241,10 @@ export function createChatCompletionsRouter(
         instructions,
         injectInto,
         effectiveTools,
+        augmented.clientTools,
       );
     } catch (error) {
-      logger.error("Error processing chat completion:");
-      logger.error(error);
-      if (isAuthError(error)) return sendAuthRequired(req, res);
-      return sendServerError(res);
+      respondToRouteError(res, error, { req });
     }
   });
 
@@ -241,8 +259,10 @@ async function handleChatRequest(
   conversationId: ConversationId | undefined,
   streaming: boolean,
   instructions: string | undefined,
-  injectInstructionsInto: "first" | "last",
+  injectInstructionsInto: "first" | "last" | "system",
   effectiveTools?: OpenAIChatRequest["tools"],
+  clientTools?: FunctionTool[],
+  projectName?: string,
 ): Promise<void> {
   const id = generateChatCompletionId();
   const created = nowEpoch();
@@ -272,6 +292,7 @@ async function handleChatRequest(
   let reasoningContent: string | undefined;
   let toolCalls: typeof processor.toolCallsEmitted | undefined;
   let usage = toOpenAIChatUsage();
+  let finishState: FinishState | undefined;
 
   const processor = createStreamingToolProcessor(
     ctx.hasCustomTools,
@@ -300,7 +321,7 @@ async function handleChatRequest(
   } else {
     // Normal flow: call Lumo
     try {
-      const result = await runCompletionAndPersist(
+      const result = await runSkillCompletionLoop(
         deps,
         ctx,
         conversationId,
@@ -317,6 +338,10 @@ async function handleChatRequest(
               : undefined,
           maxImagesPerRequest: getImagesConfig().maxImagesPerRequest,
           enableDescribeImageTool: getImagesConfig().enableDescribeImageTool,
+          clientTools,
+          conversationId: conversationId ?? null,
+          projectName,
+          streamText: null,
         },
       );
 
@@ -326,15 +351,29 @@ async function handleChatRequest(
       toolCalls =
         processor.toolCallsEmitted.length > 0
           ? processor.toolCallsEmitted
-          : undefined;
-      usage = toOpenAIChatUsage(result.usage);
-    } catch (error) {
-      logger.error({ error }, "Chat completion error");
-      if (emitter) {
-        emitter.emitError(error as Error);
-      } else {
-        sendServerError(res);
+          : mapClientToolCalls(result.clientToolCalls);
+      // Native-path client tool calls accumulate in the client result and
+      // bypass the streaming processor's emitToolCall callback, so their
+      // delta chunks were never sent. Emit them before finish; the legacy
+      // path already streamed its calls live (toolCallsEmitted non-empty).
+      if (emitter && toolCalls && processor.toolCallsEmitted.length === 0) {
+        for (const tc of toolCalls) {
+          let parsedArgs: Record<string, unknown> = {};
+          try {
+            parsedArgs = JSON.parse(tc.function.arguments) as Record<
+              string,
+              unknown
+            >;
+          } catch {
+            parsedArgs = {};
+          }
+          emitter.emitToolCallDelta(tc.id, tc.function.name, parsedArgs);
+        }
       }
+      usage = toOpenAIChatUsage(result.usage);
+      finishState = result.finishState;
+    } catch (error) {
+      respondToRouteError(res, error, { emitter });
       return;
     }
   }
@@ -345,11 +384,36 @@ async function handleChatRequest(
       accumulatedText = stripJsonFences(accumulatedText);
     }
     if (emitter) {
+      // Quota exhausted: end as an OpenAI rate_limit_error instead of a
+      // clean finish — agents (OpenCode) would treat a normal stop as
+      // success and fire the next request immediately, burning retries
+      // against an exhausted bucket (webapp pauses the composer here).
+      if (finishState === "limit_reached") {
+        emitter.emitRateLimit(
+          "Lumo quota exhausted for this limit period (upstream unavailable_limit_reached). " +
+            "Wait for the limit window to reset before retrying.",
+        );
+        return;
+      }
       if (jsonMode) {
         emitter.emitContentDelta(accumulatedText);
       }
-      emitter.emitDone(toolCalls, usage);
+      emitter.emitDone(toolCalls, usage, finishState);
     } else {
+      // Quota exhausted: 429 with the OpenAI rate-limit error shape, so
+      // non-streaming agents back off instead of treating it as success.
+      if (finishState === "limit_reached") {
+        res.status(429).json({
+          error: {
+            message:
+              "Lumo quota exhausted for this limit period (upstream unavailable_limit_reached). " +
+              "Wait for the limit window to reset before retrying.",
+            type: "rate_limit_error",
+            code: "unavailable_limit_reached",
+          },
+        });
+        return;
+      }
       const response: OpenAIChatResponse = {
         id,
         object: "chat.completion",
@@ -366,7 +430,7 @@ async function handleChatRequest(
                 ? { reasoning_content: reasoningContent }
                 : {}),
             },
-            finish_reason: toolCalls ? "tool_calls" : "stop",
+            finish_reason: toOpenAiFinishReason(finishState, toolCalls),
           },
         ],
         ...(usage ? { usage } : {}),
@@ -374,11 +438,6 @@ async function handleChatRequest(
       res.json(response);
     }
   } catch (error) {
-    logger.error({ error }, "Error sending chat completion response");
-    if (emitter) {
-      emitter.emitError(error as Error);
-    } else {
-      sendServerError(res);
-    }
+    respondToRouteError(res, error, { emitter });
   }
 }
