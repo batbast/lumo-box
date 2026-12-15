@@ -11,13 +11,30 @@ export type {
   RequestId,
   ToolName,
   Turn,
+  WireImage,
 } from "@lumo/lib/lumo-api-client/core/types.js";
 
 export { Role } from "@lumo/types-api.js";
 
 export const TOOL_RESULT_PREFIX = "[Tool Result:";
 import type { ToolName } from "@lumo/lib/lumo-api-client/core/types.js";
+import type { WireImage } from "@lumo/lib/lumo-api-client/core/types.js";
+
 // Local-only types
+
+/**
+ * An inbound image (API client upload) in Lumo's wire shape, plus local metadata
+ * used to build the `<lumo-image>` marker. Extra fields never reach the wire:
+ * the body builder only reads `data` and `encrypted`.
+ */
+export interface ImageInput extends WireImage {
+    /** Detected MIME type (from magic bytes). */
+    mimeType?: string;
+    /** Display name used in the marker (e.g. `image-1.jpg`); OpenAI parts carry no filename. */
+    name?: string;
+    /** Decoded size in bytes. */
+    size?: number;
+}
 
 // API adapter interface
 export interface ProtonApiOptions {
@@ -80,7 +97,7 @@ export interface PersistedSessionData {
   persistedAt: number;
   // Legacy fields - only present in old vaults that need re-auth
   blob?: string;
-  payloadVersion?: 1 | 2;
+  payloadVersion?: 1 | 2 | 3;
   clientKey?: string;
 }
 
@@ -161,6 +178,14 @@ export interface LumoClientOptions {
    * Default true. Set false when custom tools handle transport (e.g. OpenCode)
    * to avoid confusing the model with two competing tool worlds. */
   useNativeTools?: boolean;
+  /**
+   * Max number of images sent per request, counted over all turns. Older images
+   * beyond the limit are dropped and replaced by a placeholder (mirrors Lumo's web
+   * client). Undefined: no limit.
+   */
+  maxImagesPerRequest?: number;
+  /** Advertise Lumo's native describe_image tool when the turns carry images. */
+  enableDescribeImageTool?: boolean;
 }
 
 /** Result from a chat request. */

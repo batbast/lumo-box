@@ -61,9 +61,11 @@ function loginStatus(
   const how =
     method === "browser"
       ? "Browser"
-      : method === "rclone"
-        ? "rclone"
-        : "Password";
+      : method === "session-fork"
+        ? "Session-fork"
+        : method === "login-captcha"
+          ? "Password (captcha)"
+          : "Password";
   const message = `Signed in via ${how.toLowerCase()}. This server can reach Lumo.`;
   const enabled = getConversationsConfig().enableSync;
   if (!syncCapable) {

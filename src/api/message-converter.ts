@@ -29,6 +29,7 @@ import { logger } from "../app/logger.js";
  * - [{ type: 'text', text: '...' }]
  * - [{ text: '...' }]
  * - { text: '...' }
+ * Image parts are skipped here; see extractImageContent().
  */
 function extractTextContent(content: unknown): string {
   if (typeof content === "string") return content;
@@ -105,6 +106,7 @@ export function extractImageContent(content: unknown): {
  * OpenAI-to-Lumo tool mapping); this layer adds Role casting and call_id
  * retention for deduplication.
  *
+ * @param counter - Request-wide image counter (Responses API tool outputs may carry images)
  * @returns Converted message(s), or null if item is not a tool message
  */
 export function convertToolMessage(
@@ -202,6 +204,7 @@ export async function convertOpenAIChatMessages(
 
   return result;
 }
+
 
 /**
  * Convert OpenAI Responses API input to MessageForStore[].

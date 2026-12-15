@@ -107,6 +107,8 @@ export async function runCompletionAndPersist(
     modelTier: LumoModelTier;
     enableReasoning: boolean;
     onReasoning?: (content: string) => void;
+    maxImagesPerRequest?: number;
+    enableDescribeImageTool?: boolean;
   },
 ): Promise<ChatResult> {
   const result = await deps.queue.add(async () =>
@@ -119,6 +121,8 @@ export async function runCompletionAndPersist(
       onReasoning: options.onReasoning,
       coachAnnounceWithoutTool: ctx.hasCustomTools,
       useNativeTools: !ctx.hasCustomTools,
+      maxImagesPerRequest: options.maxImagesPerRequest,
+      enableDescribeImageTool: options.enableDescribeImageTool,
     }),
   );
 

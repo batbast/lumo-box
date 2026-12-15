@@ -115,16 +115,26 @@ const promptTokenEstimationSchema = z.union([
 ]);
 const promptTokenEstimationFactorSchema = z.number().positive().max(10);
 
-// Validates size strings using the bytes library (same parser Express uses)
+// Validates size strings using the bytes library (same parser Express uses).
+// Strings must be a positive number with an optional unit; bytes.parse alone
+// would accept "0", "-1mb" or "5mbb" (parsed as 5 bytes).
+const BYTE_SIZE_RE = /^\d+(\.\d+)?\s*(b|kb|mb|gb|tb)?$/i;
 const byteSizeSchema = z.union([
-  z
-    .string()
-    .refine(
-      (val) => bytes.parse(val) !== null,
-      'Invalid size format (e.g., "360kb", "1mb")',
-    ),
+  z.string().refine(
+    (val) => BYTE_SIZE_RE.test(val.trim()) && (bytes.parse(val) ?? 0) > 0,
+    'Invalid size format (e.g., "360kb", "1mb"); must be positive',
+  ),
   z.number().positive(),
 ]);
+
+// Image input config (server-only)
+const imagesConfigSchema = z.object({
+  enabled: z.boolean(),
+  maxImageSize: byteSizeSchema,
+  maxImagesPerRequest: z.number().int().min(0),
+  allowRemoteUrls: z.boolean(),
+  enableDescribeImageTool: z.boolean(),
+});
 
 // Injection location enum
 const injectIntoSchema = z.enum(ENUMS.INJECT_INTO);
@@ -189,6 +199,18 @@ const authConfigSchema = z.object({
     binaryPath: z.string(),
     appVersion: z.string(),
     userAgent: z.string(),
+  }),
+  loginCaptcha: z.object({
+    binaryPath: z.string(),
+    captchaAutoOpen: z.boolean(),
+    extraArgs: z.array(z.string()),
+  }),
+  sessionFork: z.object({
+    pollIntervalSeconds: z.number().min(1),
+    maxPollAttempts: z.number().min(1),
+    maxConsecutiveFailures: z.number().min(1),
+    childClientID: z.string(),
+    showQrCode: z.boolean(),
   }),
 });
 
@@ -310,6 +332,7 @@ const serverMergedConfigSchema = z
     instructions: serverInstructionsConfigSchema,
     metrics: metricsConfigSchema,
     bodyLimit: byteSizeSchema,
+    images: imagesConfigSchema,
     host: z.string().min(1),
     port: z.number().int().positive(),
     apiKey: z.string().min(1, "server.apiKey is required"),
@@ -542,6 +565,11 @@ export function getReasoningConfig() {
   return cfg.reasoning;
 }
 
+export function getImagesConfig() {
+  const cfg = getServerConfig();
+  return cfg.images;
+}
+
 // CLI-specific getters
 export function getCliConfig(): CliMergedConfig {
   if (configMode !== "cli" || !config)
@@ -601,3 +629,4 @@ export const mockConfig = ((): z.infer<typeof mockConfigSchema> => {
 export type MockConfig = z.infer<typeof mockConfigSchema>;
 export type LogConfig = z.infer<typeof logConfigSchema>;
 export type ConversationsConfig = z.infer<typeof conversationsConfigSchema>;
+export type ImagesConfig = z.infer<typeof imagesConfigSchema>;

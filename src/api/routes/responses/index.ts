@@ -5,6 +5,10 @@ import { handleRequest } from "./request-handlers.js";
 import { convertOpenAIResponseMessages } from "../../message-converter.js";
 import { flattenAndTrackClientTools } from "../../tools/call-id.js";
 import {
+  ImageInputError,
+  resolveRemoteImageUrls,
+} from "../../images.js";
+import {
   sendInvalidRequest,
   sendServerError,
   isAuthError,
@@ -105,11 +109,21 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
       }
 
       // ===== STEP 3: Convert input to turns =====
-      // Handles normal messages, function_call, and function_call_output items.
-      const turns = await convertOpenAIResponseMessages(
-        request.input,
-        request.instructions,
-      );
+      // Handles normal messages, function_call, and function_call_output items
+      // (remote image URLs are downloaded first, when allowed).
+      let turns: Awaited<ReturnType<typeof convertOpenAIResponseMessages>>;
+      try {
+        await resolveRemoteImageUrls(request.input);
+        turns = await convertOpenAIResponseMessages(
+          request.input,
+          request.instructions,
+        );
+      } catch (error) {
+        if (error instanceof ImageInputError) {
+          return sendInvalidRequest(res, error.message, error.param ?? "input", error.code);
+        }
+        throw error;
+      }
 
       // ===== Build instructions (injected in LumoClient, not persisted) =====
       const prepared = tryPrepareTools(

@@ -26,7 +26,7 @@ Usage:
   tamer --help               Show this help
 
 Commands:
-  auth                       Authenticate to Proton (login, browser, or rclone)
+  auth                       Authenticate to Proton (session-fork, login, browser, or login-captcha)
   update                     Check GitHub for a new release; apply via docker.sock
   server                     Start OpenAI-compatible API server
 
@@ -43,11 +43,16 @@ tamer auth - Authenticate to Proton
 
 Usage:
   tamer auth                 Open /auth in your browser (Proton sign-in)
-  tamer auth login           Password (scripts)
-  tamer auth browser         Sidecar / CDP extract
-  tamer auth rclone          Paste rclone config
+  tamer auth <method>        Use specific method (session-fork, login, browser, login-captcha)
   tamer auth status          Show current authentication status
   tamer auth --help          Show this help
+
+Methods:
+  session-fork               Sign in via account.proton.me in your browser (recommended)
+  login                      Enter Proton credentials
+  browser                    Extract tokens from logged-in browser session
+  login-captcha              Like login, but can also solve a CAPTCHA
+
 
 `);
 }

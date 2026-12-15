@@ -63,8 +63,11 @@ Any OpenAI-compatible client works against the dev server. For OpenCode specific
 ```bash
 npm run build                # TypeScript compilation + alias resolution
 
-# Optional: Go binary for the login auth method
+# Optional: Go binary for login auth method
 npm run build:login          # or build:all (TS + Go)
+
+# Optional: Go binary for login-captcha auth method
+npm run build:login-captcha
 ```
 
 ## Project Structure
@@ -94,10 +97,11 @@ src/
 │   └── logger.ts              # Pino logger
 ├── cli/                       # CLI client (interactive mode, file ops, code execution)
 │   └── local-actions/         # bash/read/edit block handlers
-├── auth/                      # Authentication (login, browser, rclone)
+├── auth/                      # Authentication (login, login-captcha, session-fork, browser)
 │   ├── browser/               # CDP-based browser token extraction
 │   ├── login/                 # Go SRP binary integration
-│   ├── rclone/                # Rclone config parsing
+│   ├── login-captcha/         # Go SRP binary integration with CAPTCHA support
+│   ├── session-fork/          # account.proton.me sign-in polling
 │   └── vault/                 # Encrypted credential storage (symlink-safe atomic writes)
 ├── lumo-client/               # Bridge to Proton. Chat is U2L-encrypted by default
 ├── mock/                      # Mock mode: simulated API responses (encryption off)
@@ -133,10 +137,10 @@ Bypass authentication and use simulated Lumo responses for development:
 test:
   mock:
     enabled: true
-    scenario: "success"  # success, error, timeout, rejected, toolCall, misroutedToolCall, historyToolEcho, weeklyLimit, cycle
+    scenario: "success"  # success, error, timeout, rejected, toolCall, misroutedToolCall, imageInput, weeklyLimit, cycle
 ```
 
-Encryption and conversation sync are disabled automatically. Scenarios are adapted from Proton WebClients `applications/lumo/src/app/mocks/handlers.ts`.
+Encryption and conversation sync are disabled automatically. Scenarios are adapted from Proton WebClients `applications/lumo/src/app/mocks/handlers.ts`; `misroutedToolCall` and `imageInput` (echoes the images received, for vision clients) are lumo-tamer additions in `src/mock/custom-scenarios.ts`.
 
 ## Testing
 

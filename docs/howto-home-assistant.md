@@ -35,7 +35,7 @@ Choose your installation method for lumo-tamer. Docker is recommended if you're 
 | Method | Requirements |
 |--------|--------------|
 | [Docker Setup](#docker-setup) | Docker, Git |
-| [Native Setup](#native-setup) | Node.js 18+ (22 recommended), Go 1.25+, Git |
+| [Native Setup](#native-setup) | Node.js 18+ (22 recommended), Go 1.26+, Git |
 
 ---
 
@@ -57,6 +57,9 @@ touch config.yaml
 ```
 
 The container runs the GHCR tag in `.env` (`LUMO_TAMER_IMAGE`), not this git checkout. Default is `:latest` (main). Self-update: [Updates](updates.md).
+
+> **Upgrading from <=v0.7.0?**
+> Follow the steps described in the [v0.8.0 release notes](https://github.com/ZeroTricks/lumo-tamer/releases/tag/v0.8.0).
 
 #### Step 2: Configure
 
@@ -83,23 +86,7 @@ docker compose up -d tamer
 # open http://<host>:3003/auth
 ```
 
-Type your Proton email, password, and 2FA if you use it. No extra container.
-
-Optional: [web config](config.md) at `http://<host>:3003/config` (web search, reasoning, tools).
-
-<details>
-<summary><strong>I'm asked to enter a CAPTCHA</strong></summary>
-
-Log in to Proton in a regular browser from the same IP first. This often clears the challenge. If you're still hit with a CAPTCHA challenge or Proton 2028 after, use the [Docker sidecar](authentication.md#headless--docker) (start, extract, then remove only `lumo-tamer-browser`).
-</details>
-
-<details>
-<summary><strong>Why do I have to enter my password?</strong></summary>
-
-Proton's security model doesn't allow for a simple OAuth authentication. Your credentials are not saved or logged, and security tokens are stored encrypted. [Read further](authentication.md#security) for more information or other authentication methods.
-
-</details>
-<br>
+Sign in via the printed URL or QR code (session-fork, any device), or with saved credentials. See [Authentication](authentication.md).
 
 #### Step 4: Verify
 
@@ -129,7 +116,7 @@ brew install node go git
 **Verify:**
 ```bash
 node --version   # Should show v18.x or higher
-go version       # Should show go1.25 or higher
+go version       # Should show go1.26 or higher
 ```
 
 #### Step 2: Clone and build
@@ -165,22 +152,12 @@ If you customize `instructions.forTools` with Home Assistant nested `ha_call_*` 
 #### Step 4: Authenticate with Proton
 
 ```bash
-tamer auth login
+tamer auth
 ```
 
-Enter your Proton email, password, and 2FA code (if enabled).
+Sign in via the printed URL or QR code, the same way you'd sign in to any Proton app.
 
-<details>
-<summary><strong>I'm asked to enter a CAPTCHA</strong></summary>
-
-Log in to Proton in a regular browser from the same IP first. This often clears the challenge. If you're still hit with a CAPTCHA challenge or Proton 2028 after, use the [Docker sidecar](authentication.md#headless--docker) (start, extract, then remove only `lumo-tamer-browser`).
-</details>
-
-<details>
-<summary><strong>Why do I have to enter my password?</strong></summary>
-
-Proton's security model doesn't allow for a simple OAuth authentication. Your credentials are not saved or logged, and security tokens are stored encrypted. [Read further](authentication.md#security) for more information or other authentication methods.
-</details>
+Alternatively, sign-in with saved credentials, browser extraction, etc. See [Authentication](authentication.md).
 
 <details>
 <summary><strong>I get an error saying no secure key storage is available.</strong></summary>

@@ -79,15 +79,18 @@ import {
   generatedImageMarkdown,
   hasPlaintextImages,
   imagePayloadChars,
-  limitImages,
   lumoImageMarker,
-  stripImages,
+  prepareImageTurns,
+  stripImagesForTitle,
   selectImageTools,
 } from "./images.js";
 import { compactTurns } from "./compaction.js";
 
 /** Native image tool arguments (describe/edit take an image_id) written as text. */
 const IMAGE_ARGS_AS_TEXT_RE = /"image_id"\s*:\s*"/;
+
+/** Native image-understanding tool, advertised only on request (see LumoClientOptions). */
+const DESCRIBE_IMAGE_TOOL: ToolName = "describe_image";
 
 // Re-export types for external consumers
 export type { LumoClientOptions, ChatResult };
@@ -625,6 +628,8 @@ export class LumoClient {
       modelTier = this.defaultOptions?.modelTier ?? "auto",
       enableReasoning = this.defaultOptions?.enableReasoning ?? false,
       onReasoning = this.defaultOptions?.onReasoning,
+      maxImagesPerRequest = this.defaultOptions?.maxImagesPerRequest,
+      enableDescribeImageTool = this.defaultOptions?.enableDescribeImageTool ?? false,
       coachAnnounceWithoutTool = this.defaultOptions
         ?.coachAnnounceWithoutTool ?? false,
     } = options;
@@ -668,16 +673,19 @@ export class LumoClient {
         }
       : onChunk;
 
-    // Only the most recent images are sent (upstream MAX_IMAGES_PER_REQUEST).
+    // Images: add <lumo-image> markers to the text and apply the most-recent-images
+    // limit. Done before instruction injection so an image-only user turn still has
+    // content to inject into. The original `turns` stay untouched (bounce re-prepares).
+    let preparedTurns = turns;
     const imageCount = countImages(turns);
     if (imageCount > 0) {
-      const limited = limitImages(turns);
-      const dropped = imageCount - countImages(limited);
+      const prepared = prepareImageTurns(turns, maxImagesPerRequest);
+      const sent = countImages(prepared);
       logger.info(
-        { images: imageCount - dropped, dropped },
+        { images: sent, dropped: imageCount - sent },
         "Sending image input",
       );
-      turns = limited;
+      preparedTurns = prepared;
     }
 
     const turn = turns[turns.length - 1];
@@ -735,15 +743,24 @@ export class LumoClient {
       webSearch: offerWebTools,
       imageTools: offerImageTools,
     });
+    // Per-request opt-in (server.images.enableDescribeImageTool): advertise
+    // describe_image whenever this request actually carries images.
+    if (
+      enableDescribeImageTool &&
+      !tools.includes(DESCRIBE_IMAGE_TOOL) &&
+      countImages(preparedTurns) > 0
+    ) {
+      tools.push(DESCRIBE_IMAGE_TOOL);
+    }
 
     // Inject instructions at the last moment (kept out of persisted turns).
     const turnsWithInstructions = instructions
       ? injectInstructionsIntoTurns(
-          compactTurns(turns),
+          compactTurns(preparedTurns),
           instructions,
           injectInstructionsInto,
         )
-      : compactTurns(turns);
+      : compactTurns(preparedTurns);
 
     // Classify before injection: the injected block would defeat the
     // [Tool Result: prefix check and inflate the typing measurement.
@@ -751,9 +768,12 @@ export class LumoClient {
 
     // Title generation is a separate, concurrent, non-fatal completion.
     // Only at the top level: a bounce must not launch its own title request.
+    const titleTurns = stripImagesForTitle(preparedTurns);
     const titlePromise =
-      requestTitle && !isBounce
-        ? this.runCompletion(stripImages(turns), {
+      requestTitle &&
+      !isBounce &&
+      titleTurns.some((t) => t.role === Role.User)
+        ? this.runCompletion(titleTurns, {
             endpoint,
             tier: modelTier,
             enableReasoning: false,

@@ -2,8 +2,9 @@
  * Lumo 2.0 chat/completions request body builder.
  *
  * Mirrors the wire format produced by Proton's web client:
- * ProtonMail/WebClients applications/lumo/src/app/lib/lumo-api-client/core/chat-completions.ts
- * (toChatCompletionsBody / resolveChatModel / buildLumoExtension / serializeMessages).
+ * ProtonMail/WebClients packages/lumo-api-client/core/chat-completions.ts
+ * (toChatCompletionsBody / resolveChatModel / buildLumoExtension / serializeMessages /
+ * toImagePart / inferImageMimeType).
  *
  * Kept as a small local adapter (rather than syncing the upstream parser, which
  * also carries legacy/tool-delta handling outside this project's scope).
@@ -15,6 +16,8 @@
 import { Role, type Turn, type ToolName, type LumoModelTier } from "./types.js";
 import type { WireImage } from "@lumo/types-api.js";
 import { inferImageMimeType } from "./images.js";
+
+export { inferImageMimeType };
 
 export type { LumoModelTier };
 

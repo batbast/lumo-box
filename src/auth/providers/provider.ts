@@ -272,11 +272,11 @@ export class AuthProvider implements IAuthProvider {
 
     /**
      * Check if full API access is supported. (lumo/v1/ endpoints)
-     * Browser sessions always have lumo scope. Login does too when we
-     * obtained real Proton keys (Lumo-scoped SRP succeeded).
+     * Browser and session-fork sessions always have lumo scope. Login does
+     * too when we obtained real Proton keys (Lumo-scoped SRP succeeded).
      */
     supportsFullApi(): boolean {
-        if (this.method === 'browser') {
+        if (this.method === 'browser' || this.method === 'session-fork') {
             return true;
         }
         return hasProtonSyncKeys(this.tokens);
@@ -325,11 +325,11 @@ export class AuthProvider implements IAuthProvider {
         }
 
         if (!this.supportsFullApi()) {
-            return 'Conversation sync disabled: this session has no Lumo API scope. Log in again at /auth or with tamer auth.';
+            return 'Conversation sync disabled: this session has no Lumo API scope. Log in again at /auth or with tamer auth session-fork.';
         }
 
         if (!this.tokens.keyPassword) {
-            return 'Conversation sync disabled: no keyPassword. Conversations will NOT sync to Proton. Re-run "tamer auth browser" to enable.';
+            return `Conversation sync disabled: no keyPassword. Conversations will NOT sync to Proton. Re-run "tamer auth ${this.method}" to enable.`;
         }
 
         return null;

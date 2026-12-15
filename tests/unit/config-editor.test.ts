@@ -40,7 +40,7 @@ describe('walkConfigFields', () => {
       log: { level: 'info' },
       server: { reasoning: { default: 'none' } },
     }, {});
-    expect(fields.find((f) => f.path === 'auth.method')?.choices).toEqual(['login', 'browser', 'rclone']);
+    expect(fields.find((f) => f.path === 'auth.method')?.choices).toEqual(['login', 'browser', 'login-captcha', 'session-fork']);
     expect(fields.find((f) => f.path === 'log.level')?.choices).toContain('debug');
     expect(fields.find((f) => f.path === 'server.reasoning.default')?.kind).toBe('choice');
   });

@@ -2,10 +2,11 @@
  * Authentication module for lumo-tamer
  *
  * Usage (via CLI):
- *   tamer auth              - Open /auth (Proton sign-in)
- *   tamer auth login        - Password SRP (scripts)
- *   tamer auth browser      - Sidecar / CDP extract
- *   tamer auth rclone       - Paste rclone config
+ *   tamer auth                - Open /auth (Proton sign-in)
+ *   tamer auth session-fork   - Sign in via account.proton.me in your browser (recommended)
+ *   tamer auth login          - Password SRP (scripts)
+ *   tamer auth browser        - Sidecar / CDP extract
+ *   tamer auth login-captcha  - Login with CAPTCHA support
  *   tamer auth status
  *
  * Updates config.yaml with selected values after successful auth.
@@ -14,9 +15,10 @@
 import { authMethodSchema, getConversationsConfig } from '../app/config.js';
 import { logger } from '../app/logger.js';
 import { runBrowserAuthentication } from './browser/authenticate.js';
-import { runRcloneAuthentication } from './rclone/authenticate.js';
 import { runLoginAuthentication } from './login/authenticate.js';
 import { isDesktopLoginNeededError, beginDesktopLogin, checkDesktopLogin } from './desktop-login.js';
+import { runLoginCaptchaAuthentication } from './login-captcha/authenticate.js';
+import { runSessionForkAuthentication } from './session-fork/authenticate.js';
 import { AuthProvider } from './providers/index.js';
 import { printStatus, printSummary, runStatus } from './status.js';
 import { updateAuthConfig } from './update-config.js';
@@ -25,8 +27,6 @@ import { print } from '../app/terminal.js';
 import { openInSystemBrowser } from '../app/open-url.js';
 import { getServerConfig } from '../app/config.js';
 import { PORTS } from '../app/const.js';
-
-
 
 interface BrowserAuthResult {
   cdpEndpoint: string;
@@ -84,14 +84,14 @@ export async function runAuthCommand(argv: string[]): Promise<void> {
   if (!subArg) {
     offerLocalAuthPage();
     print('The server must be running (`tamer server`). Sign in on that page.');
-    print('Fallbacks: tamer auth login | tamer auth browser | tamer auth rclone');
+    print('Fallbacks: tamer auth session-fork | tamer auth login | tamer auth browser | tamer auth login-captcha');
     return;
   }
 
   const method = authMethodSchema.safeParse(subArg).data;
   if (!method) {
     print(`Unknown method: ${subArg}`);
-    print('Use: tamer auth | tamer auth login | tamer auth browser | tamer auth rclone | tamer auth status');
+    print('Use: tamer auth | tamer auth session-fork | tamer auth login | tamer auth browser | tamer auth login-captcha | tamer auth status');
     process.exit(1);
   }
 
@@ -107,9 +107,6 @@ export async function runAuthCommand(argv: string[]): Promise<void> {
         cdpEndpoint = result.cdpEndpoint;
         break;
       }
-      case 'rclone':
-        await runRcloneAuthentication();
-        break;
       case 'login': {
         try {
           const login = await runLoginAuthentication();
@@ -137,6 +134,16 @@ export async function runAuthCommand(argv: string[]): Promise<void> {
             await new Promise((resolve) => setTimeout(resolve, 3000));
           }
           if (!done) throw new Error('Proton sign-in timed out');
+        }
+        break;
+      }
+      case 'login-captcha':
+        await runLoginCaptchaAuthentication();
+        break;
+      case 'session-fork': {
+        const result = await runSessionForkAuthentication();
+        for (const warning of result.warnings) {
+          logger.warn(warning);
         }
         break;
       }

@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import type { WireImage } from "@lumo/types-api.js";
 import type { RequestEncryptionParams } from "@lumo/lib/lumo-api-client/core/encryptionParams.js";
-import { Role, type ToolName, type Turn, TOOL_RESULT_PREFIX } from "./types.js";
+import { Role, type ImageInput, type ToolName, type Turn, TOOL_RESULT_PREFIX } from "./types.js";
 
 /** Upstream MAX_IMAGES_PER_REQUEST: older images beyond this are dropped. */
 export const MAX_IMAGES_PER_REQUEST = 10;
@@ -123,6 +123,13 @@ export function sniffImageMimeType(base64: string): string | undefined {
   if (base64.startsWith("/9j/")) return "image/jpeg";
   if (base64.startsWith("R0lGOD")) return "image/gif";
   if (base64.startsWith("UklGR")) return "image/webp";
+  if (base64.startsWith("Qk")) return "image/bmp";
+  // ISO BMFF (HEIC/HEIF): "ftyp" box at byte offset 4; decode the first 12 bytes.
+  const head = Buffer.from(base64.slice(0, 16), "base64");
+  if (head.length >= 12 && head.subarray(4, 8).toString("latin1") === "ftyp") {
+    const brand = head.subarray(8, 12).toString("latin1").toLowerCase();
+    return brand === "mif1" || brand === "msf1" ? "image/heif" : "image/heic";
+  }
   return undefined;
 }
 
@@ -217,6 +224,78 @@ export function stripImages(turns: Turn[]): Turn[] {
 
 export function countImages(turns: Turn[]): number {
   return turns.reduce((n, t) => n + (t.images?.length ?? 0), 0);
+}
+
+const MARKER_RE = /<lumo-image\b[^>]*\/>|\[\[Image omitted to save context size\]\]/g;
+
+/** Placeholder substituted for images excluded from the request (same text as upstream). */
+export const OMITTED_IMAGE_PLACEHOLDER = "[[Image omitted to save context size]]";
+
+/** Whether any turn carries images. */
+export function turnsHaveImages(turns: Turn[]): boolean {
+  return turns.some((turn) => (turn.images?.length ?? 0) > 0);
+}
+
+/**
+ * Prepare turns for sending: add one <lumo-image> marker per image to the text of
+ * turns that carry images, and keep only the `maxImages` most recent images over the
+ * whole conversation (older ones are dropped and replaced by a placeholder line).
+ * Returns new turn objects; the input is not mutated, so callers can re-prepare the
+ * original turns (e.g. for a bounce) without duplicating markers.
+ */
+export function prepareImageTurns(turns: Turn[], maxImages?: number): Turn[] {
+  if (!turnsHaveImages(turns)) return turns;
+
+  const total = countImages(turns);
+  let toDrop =
+    maxImages !== undefined && maxImages >= 0 ? Math.max(0, total - maxImages) : 0;
+
+  return turns.map((turn) => {
+    const images = turn.images ?? [];
+    if (images.length === 0) return turn;
+
+    const dropped = Math.min(toDrop, images.length);
+    toDrop -= dropped;
+    const kept = images.slice(dropped);
+
+    const source = turn.role === Role.Assistant ? "assistant" : "user";
+    const markers = kept.map((image) =>
+      lumoImageMarker(
+        image.image_id,
+        source,
+        (image as ImageInput).name,
+      ),
+    );
+    const placeholders = Array.from(
+      { length: dropped },
+      () => OMITTED_IMAGE_PLACEHOLDER,
+    );
+    // Markers may already be in the text (the API converter adds them); strip
+    // first so preparing twice never duplicates a marker.
+    const baseText = turn.content?.replace(MARKER_RE, "").trimEnd();
+    const content = [baseText, ...markers, ...placeholders]
+      .filter(Boolean)
+      .join("\n");
+
+    const { images: _omit, ...rest } = turn;
+    return kept.length > 0 ? { ...rest, content, images: kept } : { ...rest, content };
+  });
+}
+
+/**
+ * Text-only view of the turns for title generation: images and their markers are
+ * never sent, and image-only user turns are skipped the same way upstream
+ * extractTitleSourceText does.
+ */
+export function stripImagesForTitle(turns: Turn[]): Turn[] {
+  if (!turnsHaveImages(turns)) return turns;
+  return turns
+    .map((turn): Turn => {
+      const { images: _omit, content: raw, ...rest } = turn;
+      const content = raw?.replace(MARKER_RE, "").trimEnd();
+      return content ? { ...rest, content } : rest;
+    })
+    .filter((turn) => turn.role !== Role.User || Boolean(turn.content?.trim()));
 }
 
 /** Base64 -> bytes (Node Buffer, no atob dependency). */
@@ -360,7 +439,6 @@ const NOT_A_PICTURE_RE =
 const HELPER_REQUEST_RE =
   /title generator|thread title|generate a (?:short )?title|summari[sz]e the conversation|structured summary|existing checkpoint/i;
 
-const MARKER_RE = /<lumo-image\b[^>]*\/>|\[Image omitted:[^\]]*\]/g;
 
 /** Agent-made user turns (compaction checkpoints, shell and instruction notices) are not real requests. */
 const COMPACTION_HEADINGS_RE =

@@ -56,7 +56,7 @@ export const AUTH = {
   /** Pause after Playwright navigates to another Proton origin. */
   BROWSER_NAV_PAUSE_MS: 500,
   MAX_REFRESH_FAILURES: 3,
-  /** Fallback when Proton omits ExpiresIn (SRP / rclone / JSON refresh). */
+  /** Fallback when Proton omits ExpiresIn (SRP / JSON refresh). */
   DEFAULT_ACCESS_TOKEN_TTL_SEC: 12 * 60 * 60,
   /** Browser cookie session is longer than the SRP access token. */
   BROWSER_SESSION_TTL_SEC: 24 * 60 * 60,
@@ -93,7 +93,7 @@ export const ENUMS = {
   LOG_LEVELS: ["trace", "debug", "info", "warn", "error", "fatal"],
   LOG_TARGETS: ["stdout", "file"],
   INJECT_INTO: ["first", "last"],
-  AUTH_METHODS: ["login", "browser", "rclone"],
+  AUTH_METHODS: ["login", "browser", "login-captcha", "session-fork"],
   MOCK_SCENARIOS: [
     "success",
     "error",
@@ -101,6 +101,7 @@ export const ENUMS = {
     "rejected",
     "toolCall",
     "misroutedToolCall",
+    "imageInput",
     "historyToolEcho",
     "weeklyLimit",
     "cycle",

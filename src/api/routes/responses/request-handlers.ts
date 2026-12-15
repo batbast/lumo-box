@@ -8,7 +8,7 @@ import {
   FunctionCallOutputItem,
   ReasoningOutputItem,
 } from "../../types.js";
-import { getServerConfig } from "../../../app/config.js";
+import { getServerConfig, getImagesConfig } from "../../../app/config.js";
 import { estimatePromptTokens } from "../../../app/token-estimate.js";
 import { logger } from "../../../app/logger.js";
 import { ResponseEventEmitter } from "./events.js";
@@ -319,6 +319,8 @@ export async function handleRequest(
           modelTier: tier,
           enableReasoning,
           onReasoning: surfaceThinking ? emitReasoning : undefined,
+          maxImagesPerRequest: getImagesConfig().maxImagesPerRequest,
+          enableDescribeImageTool: getImagesConfig().enableDescribeImageTool,
         },
       );
 

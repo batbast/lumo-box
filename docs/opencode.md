@@ -1,4 +1,4 @@
-# OpenCode configuration
+# OpenCode V1 configuration
 
 Use **`lumo-max`** for coding (GLM). Thinking is on by default for that model. Keep `server.customTools.enabled: true` (the default) so OpenCode tools are forwarded.
 

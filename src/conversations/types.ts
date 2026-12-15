@@ -29,7 +29,8 @@ export interface Conversation extends ConversationPub {
  * parity with WebClient's native tool storage.
  *
  * WebClient also has: attachments?: ShallowAttachment[], contextFiles?: AttachmentId[]
- * We don't handle attachments yet.
+ * We don't persist attachments. Image inputs are forwarded to Lumo per request
+ * (MessageForStore.images) but only the message text is stored and synced.
  *
  * Tool calls (native tools like web_search, weather):
  * - Legacy: Single tool call stored in `toolCall` (JSON string) and `toolResult` (JSON string),
@@ -83,5 +84,9 @@ export interface MessageForStore {
     role: Role;
     content?: string;
     id?: string; // Semantic ID for deduplication (call_id for tools)
-    images?: WireImage[]; // Image input (sent to Lumo, not persisted)
+    /**
+     * Image inputs attached to this (user) message, in the order they were sent.
+     * Forwarded to Lumo as part of the turn; not persisted or synced (see docs/images.md).
+     */
+    images?: WireImage[];
 }

@@ -337,8 +337,8 @@ const COPY: Record<string, FieldCopy> = {
   },
   "auth.method": {
     label: "Sign-in method",
-    hint: "login = /auth. browser and rclone are fallbacks.",
-    more: `login: Proton sign-in or password on /auth. That is the normal path.\nbrowser: extract a Chromium session (CDP sidecar). Not everyday login.\nrclone: paste an rclone Proton config. Last resort.`,
+    hint: "login = /auth. browser, session-fork and login-captcha are fallbacks.",
+    more: `login: Proton sign-in or password on /auth. That is the normal path.\nbrowser: extract a Chromium session (CDP sidecar). Not everyday login.\nsession-fork: sign in via account.proton.me in any browser.\nlogin-captcha: like login, but can also solve a CAPTCHA.`,
     choices: AUTH_METHODS,
     noDefault: true,
   },
@@ -460,7 +460,7 @@ const COPY: Record<string, FieldCopy> = {
   "conversations.enableSync": {
     label: "Sync chats to Proton",
     hint: "Push threads to Proton so they show up on lumo.proton.me. Only available with Lumo-scoped login.",
-    more: "Only works when auth.method is browser or login. rclone has no Lumo scope. Without scope, chat still works; Proton will not store the thread.",
+    more: "Only works when auth.method is browser or session-fork. Plain login may lack Lumo scope. Without scope, chat still works; Proton will not store the thread.",
   },
   "conversations.projectName": {
     label: "Proton project name",

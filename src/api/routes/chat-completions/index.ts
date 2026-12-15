@@ -4,7 +4,12 @@ import {
   OpenAIChatRequest,
   OpenAIChatResponse,
 } from "../../types.js";
-import { getLogConfig } from "../../../app/config.js";
+import { getLogConfig, getImagesConfig } from "../../../app/config.js";
+import {
+  ImageInputError,
+  contentHasImages,
+  resolveRemoteImageUrls,
+} from "../../images.js";
 import { logger } from "../../../app/logger.js";
 import {
   convertOpenAIChatMessages,
@@ -95,10 +100,10 @@ export function createChatCompletionsRouter(
                 i,
                 role: m.role,
                 contentLength: content.length,
+                hasImages: contentHasImages(m.content),
                 preview: getLogConfig().messageContent
                   ? content.slice(0, 120).replace(/\n/g, "\\n")
-                  : "hidden",
-              };
+                  : "hidden",              };
             })
           : [];
         logger.debug(
@@ -156,7 +161,18 @@ export function createChatCompletionsRouter(
       const conversationId = conversationIdFromUserField(request.user);
 
       // ===== Convert messages to Lumo turns =====
-      const turns = await convertOpenAIChatMessages(request.messages);
+      // Image parts are decoded here (and remote image URLs downloaded first, when
+      // allowed); invalid images are rejected before any side effects.
+      let turns: Turn[];
+      try {
+        await resolveRemoteImageUrls(request.messages);
+        turns = await convertOpenAIChatMessages(request.messages);
+      } catch (error) {
+        if (error instanceof ImageInputError) {
+          return sendInvalidRequest(res, error.message, error.param ?? "messages", error.code);
+        }
+        throw error;
+      }
 
       // ===== Build instructions (injected in LumoClient, not persisted) =====
       const systemContent = extractSystemMessage(request.messages);
@@ -299,6 +315,8 @@ async function handleChatRequest(
             surfaceThinking && emitter
               ? (text) => emitter.emitReasoningDelta(text)
               : undefined,
+          maxImagesPerRequest: getImagesConfig().maxImagesPerRequest,
+          enableDescribeImageTool: getImagesConfig().enableDescribeImageTool,
         },
       );
 

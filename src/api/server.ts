@@ -73,9 +73,10 @@ export class APIServer {
   }
 
   private setupMiddleware(): void {
+    // Auth only needs headers: reject bad keys before buffering up to bodyLimit of JSON.
+    this.expressApp.use(setupAuthMiddleware(this.serverConfig.apiKey));
     this.expressApp.use(express.json({ limit: this.serverConfig.bodyLimit }));
     this.expressApp.use(express.urlencoded({ extended: false }));
-    this.expressApp.use(setupAuthMiddleware(this.serverConfig.apiKey));
     this.expressApp.use(setupReadyMiddleware(() => this.app.isAuthenticated()));
     this.expressApp.use(setupLoggingMiddleware());
     if (this.metrics) {
