@@ -1,0 +1,38 @@
+# Gitleaks config for lumo-box.
+# Same pattern as the tdf-redteam shared config (petereport et al.): extend the
+# built-in default ruleset and allowlist the known-benign matches so the
+# pre-commit secret gate stays useful instead of crying wolf.
+title = "lumo-box gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known-benign matches: crypto test vectors, public desktop OAuth client, doc examples"
+regexTarget = "match"
+
+paths = [
+  # Go module cache kept next to the repo for the Rust/Go toolchain experiments.
+  '''(?i)^\.gocache/''',
+  # Build output mirrors sources; scanned via the sources themselves.
+  '''(?i)^dist/''',
+  # Session scratch space: captured upstream API traces and comparisons.
+  '''(?i)^ai-agent-session-scripts/''',
+]
+
+regexes = [
+  # Upstream Lumo key-derivation salts (public by design, duplicated verbatim
+  # in the unit test that pins the serialization format).
+  '''SPACE_KEY_DERIVATION_SALT''',
+  '''SKILL_KEY_DERIVATION_SALT''',
+  '''SEARCH_INDEX_KEY_DERIVATION_SALT''',
+  # OpenPGP public-key listing in packages/lumo/src/keys.ts docs (public material).
+  '''Subkey: [0-9A-F]{40}''',
+  # Google *Desktop* OAuth client secret: public by design (client_id comment in
+  # packages/lumo-webview/src/pages/settings/index.js), upstream-synced code.
+  '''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''',
+  # Fixed test fixture used across integration tests.
+  '''test-key-that-is-long-enough-123''',
+  # Doc/example curl lines with placeholder or local-dev Authorization values.
+  '''Authorization: Bearer (YOUR_API_KEY|local-dev-key|your-api-key)''',
+]

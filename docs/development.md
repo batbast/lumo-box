@@ -159,8 +159,11 @@ npm test              # All tests (unit + integration + e2e)
 npm run test:unit     # Unit tests only
 npm run test:integration  # Integration tests only
 npm run test:ci       # Same as GitHub: tsc + unit + integration (no e2e)
-../.venv/bin/pre-commit install   # run test:ci on every commit
+prek install          # run test:ci + secret scan on every commit
 ```
+
+The pre-commit gate also runs the petereport-equivalent checks: `trailing-whitespace`,
+`check-yaml`, and `gitleaks` (hardcoded-secret scan, config in `.gitleaks.toml`).
 
 ### Test Structure
 
@@ -186,7 +189,7 @@ Set `log.dumpApiPath` to append one redacted JSON line per Proton call. Auth hea
 
 ## Metrics
 
-The server can expose Prometheus-compatible metrics at `/metrics`. To enable and configure:  
+The server can expose Prometheus-compatible metrics at `/metrics`. To enable and configure:
 `config.yaml`:
 
 ```yaml
