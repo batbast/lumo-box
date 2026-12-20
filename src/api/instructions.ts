@@ -12,7 +12,11 @@ import {
   getCustomToolsConfig,
 } from "../app/config.js";
 import { interpolateTemplate } from "../app/template.js";
-import { applyToolPrefix, applyToolNamePrefix, getToolName } from "./tools/prefix.js";
+import {
+  applyToolPrefix,
+  applyToolNamePrefix,
+  getToolName,
+} from "./tools/prefix.js";
 import type { OpenAITool } from "./types.js";
 
 // ── Template validation ───────────────────────────────────────────────

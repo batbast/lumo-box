@@ -1,6 +1,6 @@
-import { Response } from 'express';
-import { randomUUID } from 'crypto';
-import { ResponseStreamEvent, OpenAIResponse } from '../../types.js';
+import { Response } from "express";
+import { randomUUID } from "crypto";
+import { ResponseStreamEvent, OpenAIResponse } from "../../types.js";
 
 export class ResponseEventEmitter {
   private res: Response;
@@ -15,11 +15,15 @@ export class ResponseEventEmitter {
     this.res.write(`data: ${JSON.stringify(event)}\n\n`);
   }
 
-  private baseResponseObject(responseId: string, createdAt: number, model: string): Partial<OpenAIResponse> {
+  private baseResponseObject(
+    responseId: string,
+    createdAt: number,
+    model: string,
+  ): Partial<OpenAIResponse> {
     return {
       id: responseId,
-      object: 'response',
-      status: 'in_progress',
+      object: "response",
+      status: "in_progress",
       created_at: createdAt,
       model,
       output: [],
@@ -29,23 +33,31 @@ export class ResponseEventEmitter {
       metadata: {},
       parallel_tool_calls: false,
       temperature: 1.0,
-      tool_choice: 'none',
+      tool_choice: "none",
       tools: [],
       top_p: 1.0,
     };
   }
 
-  emitResponseCreated(responseId: string, createdAt: number, model: string): void {
+  emitResponseCreated(
+    responseId: string,
+    createdAt: number,
+    model: string,
+  ): void {
     this.emit({
-      type: 'response.created',
+      type: "response.created",
       response: this.baseResponseObject(responseId, createdAt, model),
       sequence_number: this.sequenceNumber++,
     });
   }
 
-  emitResponseInProgress(responseId: string, createdAt: number, model: string): void {
+  emitResponseInProgress(
+    responseId: string,
+    createdAt: number,
+    model: string,
+  ): void {
     this.emit({
-      type: 'response.in_progress',
+      type: "response.in_progress",
       response: this.baseResponseObject(responseId, createdAt, model),
       sequence_number: this.sequenceNumber++,
     });
@@ -53,7 +65,7 @@ export class ResponseEventEmitter {
 
   emitOutputItemAdded(item: any, outputIndex: number): void {
     this.emit({
-      type: 'response.output_item.added',
+      type: "response.output_item.added",
       item,
       output_index: outputIndex,
       sequence_number: this.sequenceNumber++,
@@ -62,12 +74,12 @@ export class ResponseEventEmitter {
 
   emitReasoningItemAdded(itemId: string, outputIndex: number): void {
     this.emit({
-      type: 'response.output_item.added',
+      type: "response.output_item.added",
       output_index: outputIndex,
       item: {
         id: itemId,
-        type: 'reasoning',
-        status: 'in_progress',
+        type: "reasoning",
+        status: "in_progress",
         summary: [],
         content: [],
       },
@@ -75,42 +87,57 @@ export class ResponseEventEmitter {
     });
   }
 
-  emitReasoningItemDone(itemId: string, outputIndex: number, text: string): void {
+  emitReasoningItemDone(
+    itemId: string,
+    outputIndex: number,
+    text: string,
+  ): void {
     this.emit({
-      type: 'response.output_item.done',
+      type: "response.output_item.done",
       output_index: outputIndex,
       item: {
         id: itemId,
-        type: 'reasoning',
-        status: 'completed',
+        type: "reasoning",
+        status: "completed",
         summary: [],
-        content: [{
-          type: 'reasoning_text',
-          text,
-        }],
+        content: [
+          {
+            type: "reasoning_text",
+            text,
+          },
+        ],
       },
       sequence_number: this.sequenceNumber++,
     });
   }
 
-  emitContentPartAdded(itemId: string, outputIndex: number, contentIndex: number): void {
+  emitContentPartAdded(
+    itemId: string,
+    outputIndex: number,
+    contentIndex: number,
+  ): void {
     this.emit({
-      type: 'response.content_part.added',
+      type: "response.content_part.added",
       item_id: itemId,
       output_index: outputIndex,
       content_index: contentIndex,
       part: {
-        type: 'output_text',
-        text: '',
+        type: "output_text",
+        text: "",
         annotations: [],
       },
       sequence_number: this.sequenceNumber++,
     });
   }
 
-  emitOutputTextDelta(itemId: string, outputIndex: number, contentIndex: number, delta: string): void {
+  emitOutputTextDelta(
+    itemId: string,
+    outputIndex: number,
+    contentIndex: number,
+    delta: string,
+  ): void {
     this.emit({
-      type: 'response.output_text.delta',
+      type: "response.output_text.delta",
       item_id: itemId,
       output_index: outputIndex,
       content_index: contentIndex,
@@ -119,9 +146,14 @@ export class ResponseEventEmitter {
     });
   }
 
-  emitOutputTextDone(itemId: string, outputIndex: number, contentIndex: number, text: string): void {
+  emitOutputTextDone(
+    itemId: string,
+    outputIndex: number,
+    contentIndex: number,
+    text: string,
+  ): void {
     this.emit({
-      type: 'response.output_text.done',
+      type: "response.output_text.done",
       item_id: itemId,
       output_index: outputIndex,
       content_index: contentIndex,
@@ -130,14 +162,19 @@ export class ResponseEventEmitter {
     });
   }
 
-  emitContentPartDone(itemId: string, outputIndex: number, contentIndex: number, text: string): void {
+  emitContentPartDone(
+    itemId: string,
+    outputIndex: number,
+    contentIndex: number,
+    text: string,
+  ): void {
     this.emit({
-      type: 'response.content_part.done',
+      type: "response.content_part.done",
       item_id: itemId,
       output_index: outputIndex,
       content_index: contentIndex,
       part: {
-        type: 'output_text',
+        type: "output_text",
         text,
         annotations: [],
       },
@@ -145,21 +182,30 @@ export class ResponseEventEmitter {
     });
   }
 
-  emitReasoningPartAdded(itemId: string, outputIndex: number, contentIndex: number): void {
+  emitReasoningPartAdded(
+    itemId: string,
+    outputIndex: number,
+    contentIndex: number,
+  ): void {
     this.emit({
-      type: 'response.content_part.added',
+      type: "response.content_part.added",
       item_id: itemId,
       output_index: outputIndex,
       content_index: contentIndex,
-      part: { type: 'reasoning_text', text: '' },
+      part: { type: "reasoning_text", text: "" },
       sequence_number: this.sequenceNumber++,
     });
   }
 
-  emitReasoningTextDelta(itemId: string, outputIndex: number, contentIndex: number, delta: string): void {
+  emitReasoningTextDelta(
+    itemId: string,
+    outputIndex: number,
+    contentIndex: number,
+    delta: string,
+  ): void {
     if (!delta) return;
     this.emit({
-      type: 'response.reasoning_text.delta',
+      type: "response.reasoning_text.delta",
       item_id: itemId,
       output_index: outputIndex,
       content_index: contentIndex,
@@ -168,9 +214,14 @@ export class ResponseEventEmitter {
     });
   }
 
-  emitReasoningTextDone(itemId: string, outputIndex: number, contentIndex: number, text: string): void {
+  emitReasoningTextDone(
+    itemId: string,
+    outputIndex: number,
+    contentIndex: number,
+    text: string,
+  ): void {
     this.emit({
-      type: 'response.reasoning_text.done',
+      type: "response.reasoning_text.done",
       item_id: itemId,
       output_index: outputIndex,
       content_index: contentIndex,
@@ -179,37 +230,48 @@ export class ResponseEventEmitter {
     });
   }
 
-  emitReasoningPartDone(itemId: string, outputIndex: number, contentIndex: number, text: string): void {
+  emitReasoningPartDone(
+    itemId: string,
+    outputIndex: number,
+    contentIndex: number,
+    text: string,
+  ): void {
     this.emit({
-      type: 'response.content_part.done',
+      type: "response.content_part.done",
       item_id: itemId,
       output_index: outputIndex,
       content_index: contentIndex,
-      part: { type: 'reasoning_text', text },
+      part: { type: "reasoning_text", text },
       sequence_number: this.sequenceNumber++,
     });
   }
 
   emitOutputItemDone(item: any, outputIndex: number): void {
     this.emit({
-      type: 'response.output_item.done',
+      type: "response.output_item.done",
       item,
       output_index: outputIndex,
       sequence_number: this.sequenceNumber++,
     });
   }
 
-  emitFunctionCallEvents(fcId: string, callId: string, name: string, args: string, outputIndex: number): void {
+  emitFunctionCallEvents(
+    fcId: string,
+    callId: string,
+    name: string,
+    args: string,
+    outputIndex: number,
+  ): void {
     // Event: response.output_item.added (for function call)
     this.emit({
-      type: 'response.output_item.added',
+      type: "response.output_item.added",
       item: {
-        type: 'function_call',
+        type: "function_call",
         id: fcId,
         call_id: callId,
-        status: 'in_progress',
+        status: "in_progress",
         name,
-        arguments: '',
+        arguments: "",
       },
       output_index: outputIndex,
       sequence_number: this.sequenceNumber++,
@@ -217,7 +279,7 @@ export class ResponseEventEmitter {
 
     // Event: response.function_call_arguments.delta
     this.emit({
-      type: 'response.function_call_arguments.delta',
+      type: "response.function_call_arguments.delta",
       item_id: fcId,
       output_index: outputIndex,
       delta: args,
@@ -226,7 +288,7 @@ export class ResponseEventEmitter {
 
     // Event: response.function_call_arguments.done
     this.emit({
-      type: 'response.function_call_arguments.done',
+      type: "response.function_call_arguments.done",
       item_id: fcId,
       output_index: outputIndex,
       arguments: args,
@@ -236,12 +298,12 @@ export class ResponseEventEmitter {
 
     // Event: response.output_item.done
     this.emit({
-      type: 'response.output_item.done',
+      type: "response.output_item.done",
       item: {
-        type: 'function_call',
+        type: "function_call",
         id: fcId,
         call_id: callId,
-        status: 'completed',
+        status: "completed",
         name,
         arguments: args,
       },
@@ -252,7 +314,7 @@ export class ResponseEventEmitter {
 
   emitResponseCompleted(response: OpenAIResponse): void {
     this.emit({
-      type: 'response.completed',
+      type: "response.completed",
       response,
       sequence_number: this.sequenceNumber++,
     });
@@ -260,8 +322,8 @@ export class ResponseEventEmitter {
 
   emitError(error: Error): void {
     this.emit({
-      type: 'error',
-      code: 'server_error',
+      type: "error",
+      code: "server_error",
       message: error.message,
       param: null,
       sequence_number: this.sequenceNumber++,

@@ -16,21 +16,21 @@
  *   path/to/file2.txt
  */
 
-import bytes from 'bytes';
-import { getLocalActionsConfig } from '../../app/config.js';
-import { FILE_PREFIX, type BlockHandler, type CodeBlock } from './types.js';
-import type { ConnectorRegistry } from '../../connectors/registry.js';
-import { runReadViaRegistry } from './registry-backend.js';
+import bytes from "bytes";
+import { getLocalActionsConfig } from "../../app/config.js";
+import { FILE_PREFIX, type BlockHandler, type CodeBlock } from "./types.js";
+import type { ConnectorRegistry } from "../../connectors/registry.js";
+import { runReadViaRegistry } from "./registry-backend.js";
 
 export interface ReadResult {
-  type: 'read';
+  type: "read";
   success: boolean;
   output: string;
   files: string[];
 }
 
 export function isReadBlock(block: CodeBlock): boolean {
-  return block.language === 'read';
+  return block.language === "read";
 }
 
 /**
@@ -38,8 +38,11 @@ export function isReadBlock(block: CodeBlock): boolean {
  * e.g. "[read: file1.txt, file2.txt]"
  */
 export function summarizeReadBlock(content: string): string {
-  const paths = content.split('\n').map(l => l.trim()).filter(Boolean);
-  return `[read: ${paths.join(', ')}]\n`;
+  const paths = content
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return `[read: ${paths.join(", ")}]\n`;
 }
 
 /**
@@ -55,16 +58,17 @@ export async function applyReadBlock(
 
 export function createReadHandler(registry: ConnectorRegistry): BlockHandler {
   return {
-    matches: (block) => block.language === 'read',
+    matches: (block) => block.language === "read",
     summarize: (block) => summarizeReadBlock(block.content),
     requiresConfirmation: false,
-    confirmOptions: () => ({ label: '', prompt: '', verb: '', errorLabel: '' }),
+    confirmOptions: () => ({ label: "", prompt: "", verb: "", errorLabel: "" }),
     apply: (block) => {
       if (!getLocalActionsConfig().fileReads.enabled) {
         return Promise.resolve({
-          type: 'read',
+          type: "read",
           success: false,
-          output: 'File reads are disabled in configuration (localActions.fileReads.enabled)',
+          output:
+            "File reads are disabled in configuration (localActions.fileReads.enabled)",
           files: [],
         } as ReadResult);
       }

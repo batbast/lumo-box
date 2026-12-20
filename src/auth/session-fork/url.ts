@@ -16,18 +16,21 @@ const PAYLOAD_VERSION = 3;
  * decodes '+' to a space, so standard-alphabet base64 cannot be passed through raw.
  */
 function percentEncode(value: string): string {
-    let encoded = '';
-    for (const byte of Buffer.from(value, 'utf8')) {
-        const isUnreserved =
-            (byte >= 0x41 && byte <= 0x5a) || // A-Z
-            (byte >= 0x61 && byte <= 0x7a) || // a-z
-            (byte >= 0x30 && byte <= 0x39) || // 0-9
-            byte === 0x2d || byte === 0x5f || byte === 0x2e || byte === 0x7e; // - _ . ~
-        encoded += isUnreserved
-            ? String.fromCharCode(byte)
-            : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
-    }
-    return encoded;
+  let encoded = "";
+  for (const byte of Buffer.from(value, "utf8")) {
+    const isUnreserved =
+      (byte >= 0x41 && byte <= 0x5a) || // A-Z
+      (byte >= 0x61 && byte <= 0x7a) || // a-z
+      (byte >= 0x30 && byte <= 0x39) || // 0-9
+      byte === 0x2d ||
+      byte === 0x5f ||
+      byte === 0x2e ||
+      byte === 0x7e; // - _ . ~
+    encoded += isUnreserved
+      ? String.fromCharCode(byte)
+      : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return encoded;
 }
 
 /**
@@ -38,28 +41,34 @@ function percentEncode(value: string): string {
  * `account.<env>.proton.black`, so any depth of subdomain under `proton.black` is accepted.
  */
 export function accountUrlFor(lumoUrl: string): string {
-    const url = new URL(lumoUrl);
-    const host = url.host;
+  const url = new URL(lumoUrl);
+  const host = url.host;
 
-    const domain = host.startsWith('lumo.') ? host.slice('lumo.'.length) : undefined;
-    if (!domain) {
-        throw new Error(`expected a 'lumo.' host in lumoUrl, got '${host}'`);
-    }
+  const domain = host.startsWith("lumo.")
+    ? host.slice("lumo.".length)
+    : undefined;
+  if (!domain) {
+    throw new Error(`expected a 'lumo.' host in lumoUrl, got '${host}'`);
+  }
 
-    if (domain === 'proton.me' || domain === 'proton.black' || domain === 'proton.dev') {
-        return `https://account.${domain}`;
-    }
-    if (domain.endsWith('.proton.black')) {
-        return `https://account.${domain}`;
-    }
-    throw new Error(`unknown Proton environment '${domain}'`);
+  if (
+    domain === "proton.me" ||
+    domain === "proton.black" ||
+    domain === "proton.dev"
+  ) {
+    return `https://account.${domain}`;
+  }
+  if (domain.endsWith(".proton.black")) {
+    return `https://account.${domain}`;
+  }
+  throw new Error(`unknown Proton environment '${domain}'`);
 }
 
 export interface ForkPayloadParams {
-    userCode: string;
-    /** Raw (undecoded) symmetric key shared with the fork; encoded here as standard base64. */
-    key: Uint8Array;
-    childClientID: string;
+  userCode: string;
+  /** Raw (undecoded) symmetric key shared with the fork; encoded here as standard base64. */
+  key: Uint8Array;
+  childClientID: string;
 }
 
 /**
@@ -69,18 +78,22 @@ export interface ForkPayloadParams {
  * for Proton's own "sign in with another device" scanner (see
  * WebClients' packages/account/signInWithAnotherDevice/qrCodePayload.ts).
  */
-function buildForkPayload({ userCode, key, childClientID }: ForkPayloadParams): string {
-    // Account splits the payload on ':' by position, so an extra ':' would move the key field.
-    if (userCode.includes(':') || childClientID.includes(':')) {
-        throw new Error("sign-in payload fields must not contain ':'");
-    }
+function buildForkPayload({
+  userCode,
+  key,
+  childClientID,
+}: ForkPayloadParams): string {
+  // Account splits the payload on ':' by position, so an extra ':' would move the key field.
+  if (userCode.includes(":") || childClientID.includes(":")) {
+    throw new Error("sign-in payload fields must not contain ':'");
+  }
 
-    const encodedKey = Buffer.from(key).toString('base64');
-    return `0:${userCode}:${encodedKey}:${childClientID}`;
+  const encodedKey = Buffer.from(key).toString("base64");
+  return `0:${userCode}:${encodedKey}:${childClientID}`;
 }
 
 export interface BuildLoginUrlParams extends ForkPayloadParams {
-    accountUrl: string;
+  accountUrl: string;
 }
 
 /**
@@ -91,14 +104,21 @@ export interface BuildLoginUrlParams extends ForkPayloadParams {
  * No `redirectUrl`: this flow polls for the deposited fork instead of waiting for a
  * callback (see authenticate.ts), so account can just show its own "you're signed in" page.
  */
-export function buildLoginUrl({ accountUrl, userCode, key, childClientID }: BuildLoginUrlParams): string {
-    const app = childClientID.split('-')[1];
-    if (!app) {
-        throw new Error(`childClientID '${childClientID}' is not <platform>-<product>`);
-    }
+export function buildLoginUrl({
+  accountUrl,
+  userCode,
+  key,
+  childClientID,
+}: BuildLoginUrlParams): string {
+  const app = childClientID.split("-")[1];
+  if (!app) {
+    throw new Error(
+      `childClientID '${childClientID}' is not <platform>-<product>`,
+    );
+  }
 
-    const payload = buildForkPayload({ userCode, key, childClientID });
-    return `${accountUrl.replace(/\/+$/, '')}/desktop/login?app=${app}&pv=${PAYLOAD_VERSION}#payload=${percentEncode(payload)}`;
+  const payload = buildForkPayload({ userCode, key, childClientID });
+  return `${accountUrl.replace(/\/+$/, "")}/desktop/login?app=${app}&pv=${PAYLOAD_VERSION}#payload=${percentEncode(payload)}`;
 }
 
 /**
@@ -114,5 +134,5 @@ export function buildLoginUrl({ accountUrl, userCode, key, childClientID }: Buil
  * decryptForkPayload's version fallback in session-keys.ts).
  */
 export function buildAnotherDeviceQrPayload(params: ForkPayloadParams): string {
-    return buildForkPayload(params);
+  return buildForkPayload(params);
 }

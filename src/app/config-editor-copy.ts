@@ -467,7 +467,7 @@ const COPY: Record<string, FieldCopy> = {
   "auth.loginCaptcha.extraArgs": {
     label: "Extra binary flags",
     hint: "Flags passed to proton-auth-captcha as-is (e.g. proxy settings).",
-    examples: sample('[]'),
+    examples: sample("[]"),
   },
   "auth.sessionFork.pollIntervalSeconds": {
     label: "Fork poll interval (s)",

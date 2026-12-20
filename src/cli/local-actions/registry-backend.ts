@@ -45,7 +45,9 @@ export async function runCodeViaRegistry(
   output: string;
   exitCode: number | null;
 }> {
-  const { executors } = (await import("../../app/config.js")).getLocalActionsConfig();
+  const { executors } = (
+    await import("../../app/config.js")
+  ).getLocalActionsConfig();
   const executor = block.language ? executors[block.language] : undefined;
   if (!executor) {
     return {
@@ -113,7 +115,10 @@ export async function runReadViaRegistry(
   const { fileReads } = getLocalActionsConfig();
   const maxFileSize = bytes.parse(fileReads.maxFileSize);
 
-  const paths = block.content.split("\n").map((l) => l.trim()).filter(Boolean);
+  const paths = block.content
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
   if (paths.length === 0) {
     return refused("read", "No file paths found in read block");
   }
@@ -254,10 +259,7 @@ export async function runEditViaRegistry(
   try {
     operations = parseEditOperations(block.content);
   } catch (err) {
-    return refused(
-      "edit",
-      `Failed to parse edit block: ${errorMessage(err)}`,
-    );
+    return refused("edit", `Failed to parse edit block: ${errorMessage(err)}`);
   }
   if (operations.length === 0) {
     return refused("edit", "No edit operations found in block");

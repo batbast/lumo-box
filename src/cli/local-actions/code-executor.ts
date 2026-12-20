@@ -8,13 +8,13 @@
  * -> interpreter command.
  */
 
-import type { CodeBlock, BlockHandler } from './types.js';
-import { getLocalActionsConfig } from '../../app/config.js';
-import type { ConnectorRegistry } from '../../connectors/registry.js';
-import { runCodeViaRegistry } from './registry-backend.js';
+import type { CodeBlock, BlockHandler } from "./types.js";
+import { getLocalActionsConfig } from "../../app/config.js";
+import type { ConnectorRegistry } from "../../connectors/registry.js";
+import { runCodeViaRegistry } from "./registry-backend.js";
 
 export interface ExecutionResult {
-  type: 'execution';
+  type: "execution";
   success: boolean;
   output: string; // stdout + stderr combined
   exitCode: number | null;
@@ -24,12 +24,16 @@ export interface ExecutionResult {
  * One-line summary of an executable block for streaming display.
  * e.g. "[bash: echo hello\n... (10 lines)]"
  */
-export function summarizeExecutableBlock(language: string | null, content: string): string {
-  const lines = content.split('\n');
-  const preview = lines.length <= 3
-    ? content
-    : lines.slice(0, 3).join('\n') + `\n... (${lines.length} lines)`;
-  return `[${language || 'code'}: ${preview}]\n`;
+export function summarizeExecutableBlock(
+  language: string | null,
+  content: string,
+): string {
+  const lines = content.split("\n");
+  const preview =
+    lines.length <= 3
+      ? content
+      : lines.slice(0, 3).join("\n") + `\n... (${lines.length} lines)`;
+  return `[${language || "code"}: ${preview}]\n`;
 }
 
 /**
@@ -53,22 +57,26 @@ export async function executeBlock(
   return runCodeViaRegistry(registry, block);
 }
 
-export function createExecuteHandler(registry: ConnectorRegistry): BlockHandler {
+export function createExecuteHandler(
+  registry: ConnectorRegistry,
+): BlockHandler {
   return {
     matches: (block) => isExecutable(block.language),
-    summarize: (block) => summarizeExecutableBlock(block.language, block.content),
+    summarize: (block) =>
+      summarizeExecutableBlock(block.language, block.content),
     requiresConfirmation: true,
     confirmOptions: (block) => ({
-      label: `Code block detected: ${block.language || 'code'}`,
-      prompt: 'Execute this code?',
-      verb: 'Executing',
-      errorLabel: 'Execution error',
+      label: `Code block detected: ${block.language || "code"}`,
+      prompt: "Execute this code?",
+      verb: "Executing",
+      errorLabel: "Execution error",
     }),
     apply: (block) => executeBlock(registry, block),
-    formatApplyOutput: (result) => `[Exit code: ${(result as ExecutionResult).exitCode}]`,
+    formatApplyOutput: (result) =>
+      `[Exit code: ${(result as ExecutionResult).exitCode}]`,
     formatResult: (block, result) => {
       const r = result as ExecutionResult;
-      const lang = block.language || 'code';
+      const lang = block.language || "code";
       const status = r.success
         ? `${lang} executed successfully (exit code 0)`
         : `${lang} failed (exit code ${r.exitCode})`;

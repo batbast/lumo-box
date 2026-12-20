@@ -383,7 +383,10 @@ export class SkillCache {
       if (!st.isFile()) throw new Error("Invalid bundled file");
       const data = await readFileFn(file);
       if (data.byteLength > MAX_READ_FILE_BYTES) {
-        return data.subarray(0, MAX_READ_FILE_BYTES).toString("utf8") + "\n[truncated]";
+        return (
+          data.subarray(0, MAX_READ_FILE_BYTES).toString("utf8") +
+          "\n[truncated]"
+        );
       }
       return data.toString("utf8");
     } finally {

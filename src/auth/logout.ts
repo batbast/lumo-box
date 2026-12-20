@@ -10,9 +10,9 @@
  * packages/shared/lib/authentication/logout.ts - handleLogout()
  */
 
-import { logger } from '../app/logger.js';
-import { deleteVault } from './vault/index.js';
-import type { ProtonApi } from './types.js';
+import { logger } from "../app/logger.js";
+import { deleteVault } from "./vault/index.js";
+import type { ProtonApi } from "./types.js";
 
 /**
  * Revoke the current session on Proton's servers
@@ -23,19 +23,19 @@ import type { ProtonApi } from './types.js';
  * @param api - Authenticated ProtonApi instance
  */
 export async function revokeSession(api: ProtonApi): Promise<void> {
-    try {
-        logger.info('Revoking session on Proton servers...');
+  try {
+    logger.info("Revoking session on Proton servers...");
 
-        await api({
-            url: 'core/v4/auth',
-            method: 'delete',
-        });
+    await api({
+      url: "core/v4/auth",
+      method: "delete",
+    });
 
-        logger.info('Session revoked successfully');
-    } catch (error) {
-        // Log but don't fail - token might already be invalid or expired
-        logger.warn({ error }, 'Session revoke failed (may already be invalid)');
-    }
+    logger.info("Session revoked successfully");
+  } catch (error) {
+    // Log but don't fail - token might already be invalid or expired
+    logger.warn({ error }, "Session revoke failed (may already be invalid)");
+  }
 }
 
 /**
@@ -44,18 +44,18 @@ export async function revokeSession(api: ProtonApi): Promise<void> {
  * @param vaultPath - Path to the vault file (e.g., sessions/vault.enc)
  */
 export async function deleteTokenCache(vaultPath: string): Promise<void> {
-    await deleteVault(vaultPath);
+  await deleteVault(vaultPath);
 }
 
 export interface LogoutOptions {
-    /** ProtonApi instance for session revocation */
-    api: ProtonApi;
-    /** Path to the encrypted vault */
-    vaultPath: string;
-    /** Whether to call the revoke API (default: true) */
-    revokeRemote?: boolean;
-    /** Whether to delete the local vault (default: true) */
-    deleteLocal?: boolean;
+  /** ProtonApi instance for session revocation */
+  api: ProtonApi;
+  /** Path to the encrypted vault */
+  vaultPath: string;
+  /** Whether to call the revoke API (default: true) */
+  revokeRemote?: boolean;
+  /** Whether to delete the local vault (default: true) */
+  deleteLocal?: boolean;
 }
 
 /**
@@ -67,19 +67,19 @@ export interface LogoutOptions {
  * @param options - Logout options
  */
 export async function logout(options: LogoutOptions): Promise<void> {
-    const { api, vaultPath, revokeRemote = true, deleteLocal = true } = options;
+  const { api, vaultPath, revokeRemote = true, deleteLocal = true } = options;
 
-    logger.info('Starting logout...');
+  logger.info("Starting logout...");
 
-    // 1. Revoke session on Proton servers
-    if (revokeRemote) {
-        await revokeSession(api);
-    }
+  // 1. Revoke session on Proton servers
+  if (revokeRemote) {
+    await revokeSession(api);
+  }
 
-    // 2. Delete local encrypted vault
-    if (deleteLocal) {
-        await deleteTokenCache(vaultPath);
-    }
+  // 2. Delete local encrypted vault
+  if (deleteLocal) {
+    await deleteTokenCache(vaultPath);
+  }
 
-    logger.info('Logout complete');
+  logger.info("Logout complete");
 }

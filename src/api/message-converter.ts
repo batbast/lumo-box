@@ -239,7 +239,6 @@ export async function convertOpenAIChatMessages(
   return result;
 }
 
-
 /**
  * Convert OpenAI Responses API input to MessageForStore[].
  *

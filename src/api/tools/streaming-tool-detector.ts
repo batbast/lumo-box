@@ -143,7 +143,8 @@ export class StreamingToolDetector {
     this.knownToolNames = names.length > 0 ? new Set(names) : null;
     for (const name of names) {
       const key = normalizeToolName(name);
-      if (key && !this.byNormalizedName.has(key)) this.byNormalizedName.set(key, name);
+      if (key && !this.byNormalizedName.has(key))
+        this.byNormalizedName.set(key, name);
     }
     this.toolSignatures = options.toolSignatures ?? [];
   }

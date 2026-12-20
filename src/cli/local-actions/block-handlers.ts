@@ -13,19 +13,21 @@
  * avoiding import cycles with client.ts.
  */
 
-import * as readline from 'readline';
-import { BlockHandler, HandledBlock, type CodeBlock } from './types.js';
-import { confirmAndApply } from './confirm.js';
-import { print } from '../../app/terminal.js';
-import type { ConnectorRegistry } from '../../connectors/registry.js';
+import * as readline from "readline";
+import { BlockHandler, HandledBlock, type CodeBlock } from "./types.js";
+import { confirmAndApply } from "./confirm.js";
+import { print } from "../../app/terminal.js";
+import type { ConnectorRegistry } from "../../connectors/registry.js";
 
-import { createExecuteHandler } from './code-executor.js';
-import { createEditHandler } from './edit-applier.js';
-import { createCreateHandler } from './file-creator.js';
-import { createReadHandler } from './file-reader.js';
+import { createExecuteHandler } from "./code-executor.js";
+import { createEditHandler } from "./edit-applier.js";
+import { createCreateHandler } from "./file-creator.js";
+import { createReadHandler } from "./file-reader.js";
 
 /** Build the ordered handler chain bound to the live connector registry. */
-export function createBlockHandlers(registry: ConnectorRegistry): BlockHandler[] {
+export function createBlockHandlers(
+  registry: ConnectorRegistry,
+): BlockHandler[] {
   return [
     createReadHandler(registry),
     createEditHandler(registry),
@@ -47,14 +49,14 @@ export async function executeBlocks(
   const results: HandledBlock[] = [];
 
   // Count actionable blocks for skip-all message (silent blocks don't count)
-  const actionableCount = blocks.filter(b => {
-    const h = chain.find(h => h.matches(b));
+  const actionableCount = blocks.filter((b) => {
+    const h = chain.find((h) => h.matches(b));
     return h?.requiresConfirmation;
   }).length;
   let processed = 0;
 
   for (const block of blocks) {
-    const handler = chain.find(h => h.matches(block));
+    const handler = chain.find((h) => h.matches(block));
     if (!handler) continue;
 
     if (!handler.requiresConfirmation) {
@@ -75,8 +77,12 @@ export async function executeBlocks(
       formatOutput: handler.formatApplyOutput,
     });
 
-    if (outcome === 'skipped') results.push({ block, result: { type: 'skipped', success: false, output: 'Skipped by user' } });
-    if (outcome === 'skip_all') break;
+    if (outcome === "skipped")
+      results.push({
+        block,
+        result: { type: "skipped", success: false, output: "Skipped by user" },
+      });
+    if (outcome === "skip_all") break;
   }
 
   return results;
@@ -89,8 +95,10 @@ export function formatResultsMessage(
   results: HandledBlock[],
   handlers?: readonly BlockHandler[],
 ): string {
-  return results.map(({ block, result }) => {
-    const handler = handlers?.find(h => h.matches(block));
-    return handler ? handler.formatResult(block, result) : result.output;
-  }).join('\n\n');
+  return results
+    .map(({ block, result }) => {
+      const handler = handlers?.find((h) => h.matches(block));
+      return handler ? handler.formatResult(block, result) : result.output;
+    })
+    .join("\n\n");
 }

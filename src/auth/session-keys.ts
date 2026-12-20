@@ -32,12 +32,22 @@ function stringToBytes(str: string): Uint8Array<ArrayBuffer> {
  * additional data bound to "fork"; versions 1/2 use the legacy 16-byte IV, with
  * "fork" additional data only for version 2 (version 1 uses none).
  */
-async function decryptForkBlob<T>(key: Uint8Array<ArrayBuffer>, blob: string, payloadVersion: 1 | 2 | 3): Promise<T> {
+async function decryptForkBlob<T>(
+  key: Uint8Array<ArrayBuffer>,
+  blob: string,
+  payloadVersion: 1 | 2 | 3,
+): Promise<T> {
   const cryptoKey = await importKey(key);
   const blobBytes = base64ToBytes(blob);
   const with16ByteIV = payloadVersion !== 3;
-  const additionalData = payloadVersion === 1 ? undefined : stringToBytes("fork");
-  const decryptedBytes = await decryptData(cryptoKey, blobBytes, additionalData, with16ByteIV);
+  const additionalData =
+    payloadVersion === 1 ? undefined : stringToBytes("fork");
+  const decryptedBytes = await decryptData(
+    cryptoKey,
+    blobBytes,
+    additionalData,
+    with16ByteIV,
+  );
   const decryptedJson = new TextDecoder().decode(decryptedBytes);
   return JSON.parse(decryptedJson) as T;
 }
@@ -56,12 +66,19 @@ async function decryptForkBlob<T>(key: Uint8Array<ArrayBuffer>, blob: string, pa
  * @param payload - Base64 `Payload` field from a pulled fork
  * @param key - The symmetric key generated for this fork (see session-fork/authenticate.ts)
  */
-export async function decryptForkPayload(payload: string, key: Uint8Array<ArrayBuffer>): Promise<{ keyPassword: string }> {
+export async function decryptForkPayload(
+  payload: string,
+  key: Uint8Array<ArrayBuffer>,
+): Promise<{ keyPassword: string }> {
   let lastError: unknown;
 
   for (const payloadVersion of [3, 1, 2] as const) {
     try {
-      const decrypted = await decryptForkBlob<{ keyPassword?: string }>(key, payload, payloadVersion);
+      const decrypted = await decryptForkBlob<{ keyPassword?: string }>(
+        key,
+        payload,
+        payloadVersion,
+      );
       if (decrypted.keyPassword) {
         return { keyPassword: decrypted.keyPassword };
       }
@@ -72,7 +89,9 @@ export async function decryptForkPayload(payload: string, key: Uint8Array<ArrayB
   }
 
   logger.error({ error: lastError }, "Failed to decrypt fork payload");
-  throw lastError instanceof Error ? lastError : new Error("Failed to decrypt fork payload");
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Failed to decrypt fork payload");
 }
 
 /**

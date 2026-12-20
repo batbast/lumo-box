@@ -5,11 +5,11 @@
  * providing a unified context for both CLI and API modes.
  */
 
-import { existsSync } from 'fs';
-import { getConversationsConfig, authConfig, mockConfig } from './config.js';
-import { logger } from './logger.js';
-import { resolveDataPath } from './paths.js';
-import { LumoClient } from '../lumo-client/index.js';
+import { existsSync } from "fs";
+import { getConversationsConfig, authConfig, mockConfig } from "./config.js";
+import { logger } from "./logger.js";
+import { resolveDataPath } from "./paths.js";
+import { LumoClient } from "../lumo-client/index.js";
 import {
   createAuthProvider,
   AuthManager,
@@ -18,16 +18,26 @@ import {
   SESSION_EXPIRED_NOTICE,
   type AuthProvider,
   type ProtonApi,
-} from '../auth/index.js';
-import { getConversationStore, getFallbackStore, setConversationStore, type ConversationStore, initializeSync, initializeConversationStore, FallbackStore } from '../conversations/index.js';
-import { createMockProtonApi } from '../mock/mock-api.js';
-import { installFetchAdapter } from '../shims/fetch-adapter.js';
-import { suppressFullApiErrors } from '../shims/console.js';
+} from "../auth/index.js";
+import {
+  getConversationStore,
+  getFallbackStore,
+  setConversationStore,
+  type ConversationStore,
+  initializeSync,
+  initializeConversationStore,
+  FallbackStore,
+} from "../conversations/index.js";
+import { createMockProtonApi } from "../mock/mock-api.js";
+import { installFetchAdapter } from "../shims/fetch-adapter.js";
+import { suppressFullApiErrors } from "../shims/console.js";
 
 export function isRecoverableAuthError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error);
   // Vault / session errors that mean "needs re-login" rather than fatal crash
-  return /Vault not found|No secure key storage|Cannot generate vault key|Failed to decrypt vault|Vault key file |Invalid vault key|Key file exists but is invalid|is a directory|Token file missing|wrong key or corrupted|Run: lumo_box auth|Token refresh failed|No refresh token available|No access token in refresh response/i.test(msg);
+  return /Vault not found|No secure key storage|Cannot generate vault key|Failed to decrypt vault|Vault key file |Invalid vault key|Key file exists but is invalid|is a directory|Token file missing|wrong key or corrupted|Run: lumo_box auth|Token refresh failed|No refresh token available|No access token in refresh response/i.test(
+    msg,
+  );
 }
 
 export class Application {
@@ -44,7 +54,9 @@ export class Application {
   /**
    * Create and initialize the application
    */
-  static async create(options: { allowMissingVault?: boolean } = {}): Promise<Application> {
+  static async create(
+    options: { allowMissingVault?: boolean } = {},
+  ): Promise<Application> {
     const app = new Application();
     if (mockConfig.enabled) {
       await app.initializeMock();
@@ -55,29 +67,34 @@ export class Application {
       return app;
     }
     if (!app.vaultExists()) {
-      app.initializeUnauthenticated('No auth vault. Open /auth in a browser to log in.');
+      app.initializeUnauthenticated(
+        "No auth vault. Open /auth in a browser to log in.",
+      );
       return app;
     }
     try {
       await app.bootAuthenticated();
     } catch (error) {
       if (!isRecoverableAuthError(error)) throw error;
-      const refreshDead = isPermanentRefreshFailure(error)
-        || /Token refresh failed|No refresh token available|No access token in refresh/i.test(
+      const refreshDead =
+        isPermanentRefreshFailure(error) ||
+        /Token refresh failed|No refresh token available|No access token in refresh/i.test(
           error instanceof Error ? error.message : String(error),
         );
       if (refreshDead) {
         try {
           await deleteTokenCache(resolveDataPath(authConfig.vault.path));
-        } catch { /* still wait for /auth */ }
+        } catch {
+          /* still wait for /auth */
+        }
         app.sessionNotice = SESSION_EXPIRED_NOTICE;
         app.initializeUnauthenticated(SESSION_EXPIRED_NOTICE);
       } else {
         app.initializeUnauthenticated(
-          'Auth vault is unusable (missing key or cannot decrypt). Open /auth to log in again.',
+          "Auth vault is unusable (missing key or cannot decrypt). Open /auth to log in again.",
         );
       }
-      logger.warn({ error }, 'Skipped broken vault; waiting for /auth');
+      logger.warn({ error }, "Skipped broken vault; waiting for /auth");
     }
     return app;
   }
@@ -121,7 +138,9 @@ export class Application {
   clearAuth(reason?: string): void {
     if (reason) this.sessionNotice = reason;
     this.dropSession();
-    this.initializeUnauthenticated(reason || 'Signed out. Open /auth to log in again.');
+    this.initializeUnauthenticated(
+      reason || "Signed out. Open /auth to log in again.",
+    );
   }
 
   getSessionNotice(): string | null {
@@ -150,7 +169,7 @@ export class Application {
 
     if (!conversationsConfig.useFallbackStore) {
       // Use primary store with fake-indexeddb
-      const { initializeMockStore } = await import('../mock/mock-store.js');
+      const { initializeMockStore } = await import("../mock/mock-store.js");
       const result = await initializeMockStore();
       setConversationStore(result.conversationStore);
     } else {
@@ -159,12 +178,17 @@ export class Application {
     }
 
     this.protonApi = createMockProtonApi(mockConfig.scenario);
-    this.lumoClient = new LumoClient(this.protonApi, { enableEncryption: false });
+    this.lumoClient = new LumoClient(this.protonApi, {
+      enableEncryption: false,
+    });
 
-    logger.info({
-      scenario: mockConfig.scenario,
-      useFallbackStore: conversationsConfig.useFallbackStore,
-    }, 'Mock mode active - auth and sync bypassed');
+    logger.info(
+      {
+        scenario: mockConfig.scenario,
+        useFallbackStore: conversationsConfig.useFallbackStore,
+      },
+      "Mock mode active - auth and sync bypassed",
+    );
   }
 
   /**
@@ -199,7 +223,10 @@ export class Application {
     // Install fetch adapter for upstream LumoApi
     // fullApiSupported is false for login/login-captcha auth (no lumo scope)
     const fullApiSupported = this.authProvider.supportsFullApi();
-    this.cleanupFetchAdapter = installFetchAdapter(this.protonApi, fullApiSupported);
+    this.cleanupFetchAdapter = installFetchAdapter(
+      this.protonApi,
+      fullApiSupported,
+    );
 
     // Configure console shim to suppress API errors when full api is not supported
     suppressFullApiErrors(!fullApiSupported);
@@ -207,7 +234,10 @@ export class Application {
     // Start scheduled auto-refresh
     this.authManager.startAutoRefresh();
 
-    logger.info({ method: this.authProvider.method }, 'Authentication initialized with auto-refresh');
+    logger.info(
+      { method: this.authProvider.method },
+      "Authentication initialized with auto-refresh",
+    );
   }
 
   /**
@@ -219,7 +249,7 @@ export class Application {
     const uid = this.uid;
     const authProvider = this.authProvider;
     if (!protonApi || !uid || !authProvider) {
-      throw new Error('Auth not initialized');
+      throw new Error("Auth not initialized");
     }
     await initializeConversationStore({
       protonApi,
@@ -238,7 +268,7 @@ export class Application {
     const uid = this.uid;
     const authProvider = this.authProvider;
     if (!protonApi || !uid || !authProvider) {
-      throw new Error('Auth not initialized');
+      throw new Error("Auth not initialized");
     }
     const result = await initializeSync({
       protonApi,
@@ -253,7 +283,7 @@ export class Application {
 
   getLumoClient(): LumoClient {
     if (!this.lumoClient) {
-      throw new Error('Not authenticated. Open /auth or run: lumo_box auth');
+      throw new Error("Not authenticated. Open /auth or run: lumo_box auth");
     }
     return this.lumoClient;
   }
@@ -282,4 +312,3 @@ export class Application {
     this.cleanupFetchAdapter?.();
   }
 }
-

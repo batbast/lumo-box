@@ -30,9 +30,7 @@ import {
   executeBlocks,
   formatResultsMessage,
 } from "./local-actions/block-handlers.js";
-import {
-  isExecutable,
-} from "./local-actions/code-executor.js";
+import { isExecutable } from "./local-actions/code-executor.js";
 import {
   CodeBlockDetector,
   type CodeBlock,

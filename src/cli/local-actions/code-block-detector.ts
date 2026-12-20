@@ -5,7 +5,7 @@
  * Simpler than API's StreamingToolDetector - no JSON parsing needed.
  */
 
-import { type CodeBlock } from './types.js';
+import { type CodeBlock } from "./types.js";
 
 export type { CodeBlock };
 
@@ -14,31 +14,32 @@ export interface DetectorResult {
   blocks: CodeBlock[]; // Completed code blocks
 }
 
-type State = 'normal' | 'in_block';
+type State = "normal" | "in_block";
 
 /** Summarizes a completed block for the streaming display. Optional — the
  * detector itself only needs to know WHICH languages are actionable (the
  * constructor callback); the summary comes from the same
  * language-tag checks the handlers use. */
-import { isExecutable, summarizeExecutableBlock } from './code-executor.js';
-import { isReadBlock, summarizeReadBlock } from './file-reader.js';
-import { isCreateBlock, summarizeCreateBlock } from './file-creator.js';
-import { isEditBlock, summarizeEditBlock } from './edit-applier.js';
+import { isExecutable, summarizeExecutableBlock } from "./code-executor.js";
+import { isReadBlock, summarizeReadBlock } from "./file-reader.js";
+import { isCreateBlock, summarizeCreateBlock } from "./file-creator.js";
+import { isEditBlock, summarizeEditBlock } from "./edit-applier.js";
 
 function summarizeBlock(language: string | null, content: string): string {
   const block = { language, content };
-  if (isExecutable(language)) return summarizeExecutableBlock(language, content);
+  if (isExecutable(language))
+    return summarizeExecutableBlock(language, content);
   if (isReadBlock(block)) return summarizeReadBlock(content);
   if (isCreateBlock(block)) return summarizeCreateBlock(content);
   if (isEditBlock(block)) return summarizeEditBlock(content);
-  return `[${language || 'code'}]\n`;
+  return `[${language || "code"}]\n`;
 }
 
 export class CodeBlockDetector {
-  private state: State = 'normal';
-  private buffer = '';
+  private state: State = "normal";
+  private buffer = "";
   private language: string | null = null;
-  private pendingText = '';
+  private pendingText = "";
   private isActionable: (language: string | null) => boolean;
 
   constructor(isActionable?: (language: string | null) => boolean) {
@@ -50,14 +51,14 @@ export class CodeBlockDetector {
    * Returns text to display immediately and any completed code blocks.
    */
   processChunk(chunk: string): DetectorResult {
-    const result: DetectorResult = { text: '', blocks: [] };
+    const result: DetectorResult = { text: "", blocks: [] };
     this.pendingText += chunk;
 
     while (this.pendingText.length > 0) {
       const prevLength = this.pendingText.length;
       const prevState = this.state;
 
-      if (this.state === 'normal') {
+      if (this.state === "normal") {
         this.processNormal(result);
       } else {
         this.processInBlock(result);
@@ -76,23 +77,23 @@ export class CodeBlockDetector {
    * Finalize - emit any remaining content.
    */
   finalize(): DetectorResult {
-    const result: DetectorResult = { text: '', blocks: [] };
+    const result: DetectorResult = { text: "", blocks: [] };
 
     // Emit remaining pending text
     if (this.pendingText) {
       result.text += this.pendingText;
-      this.pendingText = '';
+      this.pendingText = "";
     }
 
     // If in block, emit as incomplete (no closing fence)
-    if (this.state === 'in_block' && this.buffer) {
+    if (this.state === "in_block" && this.buffer) {
       // Reconstruct the opening fence + content
-      const lang = this.language || '';
-      result.text += '```' + lang + '\n' + this.buffer;
-      this.buffer = '';
+      const lang = this.language || "";
+      result.text += "```" + lang + "\n" + this.buffer;
+      this.buffer = "";
     }
 
-    this.state = 'normal';
+    this.state = "normal";
     return result;
   }
 
@@ -109,8 +110,8 @@ export class CodeBlockDetector {
 
       // Extract language (empty string becomes null)
       this.language = match[1] || null;
-      this.buffer = '';
-      this.state = 'in_block';
+      this.buffer = "";
+      this.state = "in_block";
       this.pendingText = this.pendingText.slice(match.index + match[0].length);
       return;
     }
@@ -121,7 +122,7 @@ export class CodeBlockDetector {
     let fenceStart = -1;
     for (let i = this.pendingText.length - 1; i >= 0; i--) {
       const char = this.pendingText[i];
-      if (char === '`' || (fenceStart !== -1 && /\w/.test(char))) {
+      if (char === "`" || (fenceStart !== -1 && /\w/.test(char))) {
         fenceStart = i;
       } else if (fenceStart !== -1) {
         break;
@@ -138,29 +139,29 @@ export class CodeBlockDetector {
     } else if (this.pendingText.length > 0) {
       // No potential fence - emit all text
       result.text += this.pendingText;
-      this.pendingText = '';
+      this.pendingText = "";
     }
   }
 
   private processInBlock(result: DetectorResult): void {
     // Look for closing fence
-    const endIndex = this.pendingText.indexOf('```');
+    const endIndex = this.pendingText.indexOf("```");
 
     if (endIndex !== -1) {
       // Found closing fence
       this.buffer += this.pendingText.slice(0, endIndex);
       this.pendingText = this.pendingText.slice(endIndex + 3);
-      this.state = 'normal';
+      this.state = "normal";
 
       const trimmed = this.buffer.trim();
       if (this.isActionable(this.language)) {
         result.text += summarizeBlock(this.language, trimmed);
         result.blocks.push({ language: this.language, content: trimmed });
       } else {
-        result.text += `\`\`\`${this.language || ''}\n${trimmed}\n\`\`\``;
+        result.text += `\`\`\`${this.language || ""}\n${trimmed}\n\`\`\``;
       }
 
-      this.buffer = '';
+      this.buffer = "";
       this.language = null;
       return;
     }
@@ -168,8 +169,12 @@ export class CodeBlockDetector {
     // No closing fence found - check for partial ``` at end
     // Keep trailing backticks that could be start of closing fence
     let keepFrom = this.pendingText.length;
-    for (let i = this.pendingText.length - 1; i >= 0 && i >= this.pendingText.length - 2; i--) {
-      if (this.pendingText[i] === '`') {
+    for (
+      let i = this.pendingText.length - 1;
+      i >= 0 && i >= this.pendingText.length - 2;
+      i--
+    ) {
+      if (this.pendingText[i] === "`") {
         keepFrom = i;
       } else {
         break;

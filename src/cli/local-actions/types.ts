@@ -14,7 +14,6 @@ export interface HandledBlock {
   result: BlockResult;
 }
 
-
 export interface BlockHandler {
   /** Does this handler own this block? */
   matches(block: CodeBlock): boolean;
@@ -44,8 +43,7 @@ export interface BlockHandler {
 }
 
 // Edit block delimiters. If changed, update cli.instructions.forTools in config.defaults.yaml.
-export const FILE_PREFIX = '=== FILE:';
-export const SEARCH_MARKER = '<<<<<<< SEARCH';
-export const DIVIDER = '=======';
-export const REPLACE_MARKER = '>>>>>>> REPLACE';
-
+export const FILE_PREFIX = "=== FILE:";
+export const SEARCH_MARKER = "<<<<<<< SEARCH";
+export const DIVIDER = "=======";
+export const REPLACE_MARKER = ">>>>>>> REPLACE";

@@ -7,9 +7,9 @@
  * Used by CLI (tamer auth) for the login-captcha authentication method.
  */
 
-import { authConfig } from '../../app/config.js';
-import { resolveProjectPath } from '../../app/paths.js';
-import { runSrpAuthentication } from '../srp-login.js';
+import { authConfig } from "../../app/config.js";
+import { resolveProjectPath } from "../../app/paths.js";
+import { runSrpAuthentication } from "../srp-login.js";
 
 /**
  * Run login-captcha authentication
@@ -19,16 +19,23 @@ import { runSrpAuthentication } from '../srp-login.js';
  * from existing vault if present.
  */
 export async function runLoginCaptchaAuthentication(): Promise<void> {
-    const binaryPath = resolveProjectPath(authConfig.loginCaptcha.binaryPath);
+  const binaryPath = resolveProjectPath(authConfig.loginCaptcha.binaryPath);
 
-    // Reuses the same SRP headers as the `login` method; only the binary and
-    // CAPTCHA handling differ.
-    const args = [
-        '--app-version', authConfig.login.appVersion,
-        '--user-agent', authConfig.login.userAgent,
-        `--captcha-auto-open=${authConfig.loginCaptcha.captchaAutoOpen}`,
-        ...authConfig.loginCaptcha.extraArgs,
-    ];
+  // Reuses the same SRP headers as the `login` method; only the binary and
+  // CAPTCHA handling differ.
+  const args = [
+    "--app-version",
+    authConfig.login.appVersion,
+    "--user-agent",
+    authConfig.login.userAgent,
+    `--captcha-auto-open=${authConfig.loginCaptcha.captchaAutoOpen}`,
+    ...authConfig.loginCaptcha.extraArgs,
+  ];
 
-    await runSrpAuthentication('login-captcha', binaryPath, args, 'npm run build:login-captcha');
+  await runSrpAuthentication(
+    "login-captcha",
+    binaryPath,
+    args,
+    "npm run build:login-captcha",
+  );
 }

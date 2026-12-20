@@ -4,11 +4,11 @@
  * Uses the 'yaml' package to preserve comments and formatting.
  */
 
-import { z } from 'zod';
-import { isMap } from 'yaml';
-import { logger } from '../app/logger.js';
-import { authMethodSchema } from '../app/config.js';
-import { updateConfigYaml } from '../app/config-file.js';
+import { z } from "zod";
+import { isMap } from "yaml";
+import { logger } from "../app/logger.js";
+import { authMethodSchema } from "../app/config.js";
+import { updateConfigYaml } from "../app/config-file.js";
 
 /** Schema for validating config updates */
 const authConfigUpdatesSchema = z.object({
@@ -37,15 +37,15 @@ export function updateAuthConfig(updates: AuthConfigUpdates): void {
     }
 
     // Ensure auth section is a map (not a scalar like "auth: browser")
-    const authNode = doc.getIn(['auth'], true);
+    const authNode = doc.getIn(["auth"], true);
     if (!authNode || !isMap(authNode)) {
-      doc.setIn(['auth'], doc.createNode({}));
+      doc.setIn(["auth"], doc.createNode({}));
     }
 
     if (validated.method) {
-      doc.setIn(['auth', 'method'], validated.method);
+      doc.setIn(["auth", "method"], validated.method);
     }
   });
 
-  logger.debug({ updates }, 'Updated config.yaml');
+  logger.debug({ updates }, "Updated config.yaml");
 }

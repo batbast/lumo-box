@@ -30,9 +30,7 @@ function bashDisarmReason(configBashEnabled: boolean): string {
     return "Enable shell access in the settings";
   }
   if (process.env.BOX_DISARM_BASH === "1") {
-    return (
-      "Shell is force-disabled via BOX_DISARM_BASH=1 (deployment kill switch)."
-    );
+    return "Shell is force-disabled via BOX_DISARM_BASH=1 (deployment kill switch).";
   }
   return "Enable shell access in the settings";
 }
@@ -175,8 +173,7 @@ export class ConnectorRegistry {
     const backend: ConnectorBackend = {
       id: mcp.id,
       manifest: (enabled, _roots) => ({ ...mcp.manifest(), enabled }),
-      policyFor: (toolName) =>
-        savedToolPolicyOrAsk(this.engine, id, toolName),
+      policyFor: (toolName) => savedToolPolicyOrAsk(this.engine, id, toolName),
       hasTool: mcp.hasTool,
       run: mcp.run,
     };
@@ -359,24 +356,31 @@ export class ConnectorRegistry {
     }
   }
 
-  respondApproval(requestId: string, approved: boolean, always?: boolean): boolean {
+  respondApproval(
+    requestId: string,
+    approved: boolean,
+    always?: boolean,
+  ): boolean {
     // Snapshot the request before the gate settles it, so the persisted
     // always-allow lands even when the caller ignores the outcome.
-    const request = this.gate.pendingRequests().find(
-      (pending) => pending.requestId === requestId,
-    );
+    const request = this.gate
+      .pendingRequests()
+      .find((pending) => pending.requestId === requestId);
     const settled = this.gate.respond(requestId, approved, always);
     if (settled && approved && always && request) {
       // Persisted pin; failures degrade to the session pin above only.
-      void this.engine?.alwaysAllow?.(
-        request.connectorId,
-        request.toolName,
-      )?.catch((error: unknown) =>
-        logger.warn(
-          { connectorId: request.connectorId, toolName: request.toolName, error },
-          "registry: persisting always-allow failed",
-        ),
-      );
+      void this.engine
+        ?.alwaysAllow?.(request.connectorId, request.toolName)
+        ?.catch((error: unknown) =>
+          logger.warn(
+            {
+              connectorId: request.connectorId,
+              toolName: request.toolName,
+              error,
+            },
+            "registry: persisting always-allow failed",
+          ),
+        );
     }
     return settled;
   }

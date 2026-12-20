@@ -1,15 +1,15 @@
-import { PORTS } from './const.js';
+import { PORTS } from "./const.js";
 
 /** Print a message to the user's terminal (bypasses console shim). */
 export function print(text: string, newline = true): void {
-  process.stdout.write(text + (newline ? '\n' : ''));
+  process.stdout.write(text + (newline ? "\n" : ""));
 }
 
-export const BUSY_INDICATOR = '...';
+export const BUSY_INDICATOR = "...";
 
 export function clearBusyIndicator(): void {
   // Backspace over "..."
-  process.stdout.write('\b\b\b   \b\b\b');
+  process.stdout.write("\b\b\b   \b\b\b");
 }
 
 export function printHelp(): void {
@@ -80,4 +80,3 @@ Channel and repository live in config.yaml (updates.*). Apply needs
 /var/run/docker.sock mounted on this container (see docs/updates.md).
 `);
 }
-

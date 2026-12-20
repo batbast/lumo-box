@@ -235,7 +235,7 @@ export function createEngineBackends(
             ? // Point at the actual remedy. The registry knows why bash is
               // disarmed (settings toggle vs container opt-in gate) — see
               // bashBlockedDetail in EngineBackendOptions.
-              options.bashBlockedDetail ?? "Enable shell access"
+              (options.bashBlockedDetail ?? "Enable shell access")
             : "Add a folder to grant access"
           : "Native addon missing — run npm run build:addon",
       );

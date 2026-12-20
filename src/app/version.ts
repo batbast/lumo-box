@@ -1,6 +1,6 @@
-import { readFileSync } from 'fs';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
+import { readFileSync } from "fs";
+import { fileURLToPath } from "url";
+import { dirname, join } from "path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -19,12 +19,14 @@ function walkUp(maxSteps: number, probe: (dir: string) => unknown): unknown {
 function findVersion(): string {
   const found = walkUp(6, (dir) => {
     try {
-      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-      if (pkg.name === 'lumo-box') return pkg.version as string;
-    } catch { /* try next */ }
+      const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+      if (pkg.name === "lumo-box") return pkg.version as string;
+    } catch {
+      /* try next */
+    }
     return null;
   });
-  return (found as string) ?? 'unknown';
+  return (found as string) ?? "unknown";
 }
 
 export interface BuildInfo {
@@ -35,18 +37,25 @@ export interface BuildInfo {
 function findBuildInfo(): BuildInfo | null {
   const found = walkUp(6, (dir) => {
     try {
-      const info = JSON.parse(readFileSync(join(dir, 'build-info.json'), 'utf8'));
-      if (typeof info?.commit === 'string' && typeof info?.builtAt === 'string') {
+      const info = JSON.parse(
+        readFileSync(join(dir, "build-info.json"), "utf8"),
+      );
+      if (
+        typeof info?.commit === "string" &&
+        typeof info?.builtAt === "string"
+      ) {
         return { commit: info.commit, builtAt: info.builtAt };
       }
-    } catch { /* try next */ }
+    } catch {
+      /* try next */
+    }
     return null;
   });
   return found as BuildInfo | null;
 }
 
 export const VERSION = findVersion();
-export const BUILD_COMMIT = findBuildInfo()?.commit ?? 'unknown';
+export const BUILD_COMMIT = findBuildInfo()?.commit ?? "unknown";
 /** ISO timestamp of the last `npm run build`; null when no build-info.json exists. */
 export const BUILD_AT = findBuildInfo()?.builtAt ?? null;
 

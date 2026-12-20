@@ -120,7 +120,7 @@ export async function readVault(
       // of exiting with a raw SyntaxError.
       throw new Error(
         `Vault ${vaultPath} is corrupted (invalid JSON).\n` +
-        'Run: lumo_box auth'
+          "Run: lumo_box auth",
       );
     }
     logger.debug({ vaultPath }, "Tokens loaded from vault");

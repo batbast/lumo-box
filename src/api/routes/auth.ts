@@ -30,7 +30,6 @@ import { VERSION } from "../../app/version.js";
 import { getConversationsConfig, getWebappConfig } from "../../app/config.js";
 import { APP, PORTS } from "../../app/const.js";
 
-
 export interface AuthRouterHooks {
   onAuthenticated?: () => Promise<void>;
   onLoggedOut?: () => void | Promise<void>;

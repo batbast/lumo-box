@@ -2,35 +2,39 @@
  * Auth types - Unified authentication provider interface
  */
 
-import type { ProtonApi, CachedUserKey, CachedMasterKey } from '../lumo-client/types.js';
+import type {
+  ProtonApi,
+  CachedUserKey,
+  CachedMasterKey,
+} from "../lumo-client/types.js";
 
-export type AuthMethod = 'login' | 'login-captcha' | 'session-fork';
+export type AuthMethod = "login" | "login-captcha" | "session-fork";
 
 /**
  * JSON result printed by the proton-auth Go binaries (login-captcha).
  */
 export interface SRPAuthResult {
-    accessToken: string;
-    refreshToken: string;
-    uid: string;
-    userID: string;
-    keyPassword: string;
-    expiresAt?: string;
-    error?: string;
-    errorCode?: number;
+  accessToken: string;
+  refreshToken: string;
+  uid: string;
+  userID: string;
+  keyPassword: string;
+  expiresAt?: string;
+  error?: string;
+  errorCode?: number;
 }
 
 /**
  * Extended auth tokens that include keyPassword.
  */
 export interface SRPAuthTokens {
-    accessToken: string;
-    refreshToken: string;
-    uid: string;
-    userID: string;
-    keyPassword: string;
-    expiresAt: string;
-    extractedAt: string;
+  accessToken: string;
+  refreshToken: string;
+  uid: string;
+  userID: string;
+  keyPassword: string;
+  expiresAt: string;
+  extractedAt: string;
 }
 
 /**
@@ -38,27 +42,27 @@ export interface SRPAuthTokens {
  * All auth methods read/write this format to the encrypted vault.
  */
 export interface StoredTokens {
-    method: AuthMethod;
-    uid: string;
-    accessToken: string;
-    refreshToken?: string;
-    keyPassword?: string;
-    expiresAt?: string;
-    extractedAt: string;
-    // Sync data (cached from browser extraction for persistence)
-    userKeys?: CachedUserKey[];
-    masterKeys?: CachedMasterKey[];
+  method: AuthMethod;
+  uid: string;
+  accessToken: string;
+  refreshToken?: string;
+  keyPassword?: string;
+  expiresAt?: string;
+  extractedAt: string;
+  // Sync data (cached from browser extraction for persistence)
+  userKeys?: CachedUserKey[];
+  masterKeys?: CachedMasterKey[];
 }
 
 /**
  * Status information returned by getStatus()
  */
 export interface AuthProviderStatus {
-    method: AuthMethod;
-    source: string;
-    valid: boolean;
-    details: Record<string, string | number | boolean>;
-    warnings: string[];
+  method: AuthMethod;
+  source: string;
+  valid: boolean;
+  details: Record<string, string | number | boolean>;
+  warnings: string[];
 }
 
 /**
@@ -66,71 +70,71 @@ export interface AuthProviderStatus {
  * Use AuthProvider.create() to instantiate.
  */
 export interface IAuthProvider {
-    readonly method: AuthMethod;
+  readonly method: AuthMethod;
 
-    /**
-     * Get the user ID (UID)
-     */
-    getUid(): string;
+  /**
+   * Get the user ID (UID)
+   */
+  getUid(): string;
 
-    /**
-     * Get the current access token
-     */
-    getAccessToken(): string;
+  /**
+   * Get the current access token
+   */
+  getAccessToken(): string;
 
-    /**
-     * Get the keyPassword for decrypting user keys (if available)
-     */
-    getKeyPassword(): string | undefined;
+  /**
+   * Get the keyPassword for decrypting user keys (if available)
+   */
+  getKeyPassword(): string | undefined;
 
-    /**
-     * Create a ProtonApi function for making API calls
-     */
-    createApi(): ProtonApi;
+  /**
+   * Create a ProtonApi function for making API calls
+   */
+  createApi(): ProtonApi;
 
-    /**
-     * Check if tokens are valid (not expired)
-     */
-    isValid(): boolean;
+  /**
+   * Check if tokens are valid (not expired)
+   */
+  isValid(): boolean;
 
-    /**
-     * Get status information for display
-     */
-    getStatus(): AuthProviderStatus;
+  /**
+   * Get status information for display
+   */
+  getStatus(): AuthProviderStatus;
 
-    /**
-     * Refresh tokens
-     */
-    refresh?(): Promise<void>;
+  /**
+   * Refresh tokens
+   */
+  refresh?(): Promise<void>;
 
-    /**
-     * Get cached user keys (browser-specific, for scope bypass)
-     */
-    getCachedUserKeys?(): CachedUserKey[] | undefined;
+  /**
+   * Get cached user keys (browser-specific, for scope bypass)
+   */
+  getCachedUserKeys?(): CachedUserKey[] | undefined;
 
-    /**
-     * Get cached master keys (browser-specific, for scope bypass)
-     */
-    getCachedMasterKeys?(): CachedMasterKey[] | undefined;
+  /**
+   * Get cached master keys (browser-specific, for scope bypass)
+   */
+  getCachedMasterKeys?(): CachedMasterKey[] | undefined;
 
-    /**
-     * Whether encryption is supported (has cached userKeys and masterKeys).
-     * Required for upstream storage to encrypt/decrypt conversations locally.
-     */
-    supportsPersistence(): boolean;
+  /**
+   * Whether encryption is supported (has cached userKeys and masterKeys).
+   * Required for upstream storage to encrypt/decrypt conversations locally.
+   */
+  supportsPersistence(): boolean;
 
-    /**
-     * Whether sync to Proton servers is supported.
-     * True for browser sessions and for login that got real Proton keys.
-     */
-    supportsFullApi(): boolean;
+  /**
+   * Whether sync to Proton servers is supported.
+   * True for browser sessions and for login that got real Proton keys.
+   */
+  supportsFullApi(): boolean;
 
-    /**
-     * Get stable user ID for database naming.
-     * Uses userKeys[0].ID which is stable across sessions.
-     * Returns undefined if no userKeys are cached.
-     */
-    getUserId(): string | undefined;
+  /**
+   * Get stable user ID for database naming.
+   * Uses userKeys[0].ID which is stable across sessions.
+   * Returns undefined if no userKeys are cached.
+   */
+  getUserId(): string | undefined;
 }
 
 // Re-export types that providers need

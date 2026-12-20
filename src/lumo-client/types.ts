@@ -29,12 +29,12 @@ import type { FunctionTool } from "../proton/chat-completions-body.js";
  * the body builder only reads `data` and `encrypted`.
  */
 export interface ImageInput extends WireImage {
-    /** Detected MIME type (from magic bytes). */
-    mimeType?: string;
-    /** Display name used in the marker (e.g. `image-1.jpg`); OpenAI parts carry no filename. */
-    name?: string;
-    /** Decoded size in bytes. */
-    size?: number;
+  /** Detected MIME type (from magic bytes). */
+  mimeType?: string;
+  /** Display name used in the marker (e.g. `image-1.jpg`); OpenAI parts carry no filename. */
+  name?: string;
+  /** Decoded size in bytes. */
+  size?: number;
 }
 
 // API adapter interface

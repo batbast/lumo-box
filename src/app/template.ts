@@ -4,7 +4,7 @@
  * - Template interpolation using Handlebars
  */
 
-import Handlebars from 'handlebars';
+import Handlebars from "handlebars";
 
 // ── Template interpolation ────────────────────────────────────────────
 /**
@@ -18,11 +18,11 @@ import Handlebars from 'handlebars';
 
 export function interpolateTemplate(
   template: string,
-  vars: Record<string, string | undefined>
+  vars: Record<string, string | undefined>,
 ): string {
   const compiled = Handlebars.compile(template, { noEscape: true });
   const result = compiled(vars);
 
   // Clean up excessive blank lines left by removed blocks
-  return result.replace(/\n{3,}/g, '\n\n').trim();
+  return result.replace(/\n{3,}/g, "\n\n").trim();
 }

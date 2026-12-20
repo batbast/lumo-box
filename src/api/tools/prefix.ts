@@ -4,7 +4,7 @@
  * Utilities for prefixing/stripping custom tool names.
  */
 
-import type { OpenAITool } from '../types.js';
+import type { OpenAITool } from "../types.js";
 
 // ── Name extraction ──────────────────────────────────────────────────
 
@@ -13,7 +13,7 @@ import type { OpenAITool } from '../types.js';
  * ({ function: { name } }) and the flat format ({ name }, e.g. Home Assistant).
  */
 export function getToolName(tool: unknown): string | undefined {
-  if (!tool || typeof tool !== 'object') return undefined;
+  if (!tool || typeof tool !== "object") return undefined;
   const t = tool as { function?: { name?: string }; name?: string };
   return t.function?.name ?? t.name;
 }
@@ -24,9 +24,12 @@ export function getToolName(tool: unknown): string | undefined {
  * Apply prefix to tool names in tool definitions.
  * Returns a new array with prefixed tool names.
  */
-export function applyToolPrefix(tools: OpenAITool[], prefix: string): OpenAITool[] {
+export function applyToolPrefix(
+  tools: OpenAITool[],
+  prefix: string,
+): OpenAITool[] {
   if (!prefix || !tools) return tools;
-  return tools.map(tool => {
+  return tools.map((tool) => {
     // Handle nested format: { type: "function", function: { name: "..." } }
     if (tool?.function?.name) {
       return {
@@ -40,7 +43,10 @@ export function applyToolPrefix(tools: OpenAITool[], prefix: string): OpenAITool
     // Handle flat format: { type: "function", name: "..." } (e.g., Home Assistant)
     const flat = tool as unknown as { name?: string };
     if (flat?.name) {
-      return { ...tool, name: `${prefix}${flat.name}` } as unknown as OpenAITool;
+      return {
+        ...tool,
+        name: `${prefix}${flat.name}`,
+      } as unknown as OpenAITool;
     }
     return tool;
   });
@@ -81,19 +87,20 @@ export interface ToolSignature {
 }
 
 /** Parameter signatures of the client tools (nested or flat shapes). */
-export function extractClientToolSignatures(tools?: OpenAITool[]): ToolSignature[] {
+export function extractClientToolSignatures(
+  tools?: OpenAITool[],
+): ToolSignature[] {
   if (!tools || tools.length === 0) return [];
   const out: ToolSignature[] = [];
   for (const tool of tools) {
     const flat = tool as unknown as { name?: string; parameters?: unknown };
     const name = tool?.function?.name ?? flat?.name;
     const params = (tool?.function?.parameters ?? flat?.parameters) as
-      | { properties?: Record<string, unknown>; required?: unknown }
-      | undefined;
-    if (!name || !params || typeof params !== 'object') continue;
+      { properties?: Record<string, unknown>; required?: unknown } | undefined;
+    if (!name || !params || typeof params !== "object") continue;
     const properties = Object.keys(params.properties ?? {});
     const required = Array.isArray(params.required)
-      ? params.required.filter((p): p is string => typeof p === 'string')
+      ? params.required.filter((p): p is string => typeof p === "string")
       : [];
     if (properties.length === 0) continue;
     out.push({ name, required, properties });
@@ -141,7 +148,7 @@ export function inferToolFromArguments(
  * Escape special regex characters in a string.
  */
 function escapeRegex(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**
@@ -152,7 +159,7 @@ function escapeRegex(str: string): string {
 export function applyToolNamePrefix(
   text: string,
   toolNames: string[],
-  prefix: string
+  prefix: string,
 ): string {
   if (!prefix || !text || !toolNames || toolNames.length === 0) return text;
 
@@ -161,10 +168,11 @@ export function applyToolNamePrefix(
     // Match tool name at word boundaries, skip if already prefixed.
     // Also skip matches followed by ':' or '-': property keys (pricing: read)
     // and compounds (read-only) are prose, not tool references.
-    const regex = new RegExp(`(?<!${escapeRegex(prefix)})\\b${escapeRegex(name)}\\b(?![:-])`, 'g');
+    const regex = new RegExp(
+      `(?<!${escapeRegex(prefix)})\\b${escapeRegex(name)}\\b(?![:-])`,
+      "g",
+    );
     result = result.replace(regex, `${prefix}${name}`);
   }
   return result;
 }
-
-

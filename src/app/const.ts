@@ -26,7 +26,6 @@ export const PORTS = {
   BOX: 3003,
 } as const;
 
-
 /** Prompt token estimate — fallback only (real prompt_tokens pass through
  * when Proton's usage chunk reports them). */
 export const TOKEN_ESTIMATE = {

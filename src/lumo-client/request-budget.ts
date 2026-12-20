@@ -108,7 +108,10 @@ export function recordOverflow(
   const requested = parseRequestedTokens(upstreamMessage);
   const current = getCalibration(conversationId);
   if (requested && estimatedTokens > 0) {
-    ratios.set(conversationId, clamp(Math.max(current, requested / estimatedTokens)));
+    ratios.set(
+      conversationId,
+      clamp(Math.max(current, requested / estimatedTokens)),
+    );
     return;
   }
   ratios.set(conversationId, clamp(current * OVERFLOW_STEP));
@@ -156,7 +159,10 @@ export function getRequestBudget({
   calibration?: number;
 }): RequestBudget {
   const reservedOutput = getReservedOutputTokens(window, reasoning);
-  const inputBudget = Math.max(1, Math.floor((window - reservedOutput) / calibration));
+  const inputBudget = Math.max(
+    1,
+    Math.floor((window - reservedOutput) / calibration),
+  );
   return {
     window,
     reservedOutput,

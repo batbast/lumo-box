@@ -8,9 +8,9 @@
  * must be handled with console.error + process.exit(1).
  */
 
-import { existsSync, statSync, readFileSync, writeFileSync } from 'fs';
-import { parseDocument, parse, Document } from 'yaml';
-import { resolveProjectPath, resolveDataPath } from './paths.js';
+import { existsSync, statSync, readFileSync, writeFileSync } from "fs";
+import { parseDocument, parse, Document } from "yaml";
+import { resolveProjectPath, resolveDataPath } from "./paths.js";
 
 /**
  * Exit with a fatal error message.
@@ -26,13 +26,13 @@ export function fatalExit(message: string): never {
  * Exits on fatal errors (missing or corrupted).
  */
 export function loadDefaultsYaml(): Record<string, unknown> {
-  const path = resolveProjectPath('config.defaults.yaml');
+  const path = resolveProjectPath("config.defaults.yaml");
   try {
-    return parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    return parse(readFileSync(path, "utf8")) as Record<string, unknown>;
   } catch (e) {
     fatalExit(
       `Failed to load config.defaults.yaml: ${e instanceof Error ? e.message : e}\n` +
-      'This file should not be edited. Try: git checkout config.defaults.yaml'
+        "This file should not be edited. Try: git checkout config.defaults.yaml",
     );
   }
 }
@@ -46,7 +46,7 @@ export interface ConfigFileStatus {
 }
 
 export function getConfigPath(): string {
-  return resolveDataPath('config.yaml');
+  return resolveDataPath("config.yaml");
 }
 
 /**
@@ -55,7 +55,13 @@ export function getConfigPath(): string {
  */
 export function checkConfigFileAt(path: string): ConfigFileStatus {
   if (!existsSync(path)) {
-    return { exists: false, isDirectory: false, isEmpty: false, path, error: null };
+    return {
+      exists: false,
+      isDirectory: false,
+      isEmpty: false,
+      path,
+      error: null,
+    };
   }
 
   if (statSync(path).isDirectory()) {
@@ -65,14 +71,20 @@ export function checkConfigFileAt(path: string): ConfigFileStatus {
       isEmpty: false,
       path,
       error:
-        'config.yaml is a directory, not a file.\n' +
-        'This usually happens when Docker creates it automatically.\n' +
-        'Fix: rm -rf config.yaml && touch config.yaml',
+        "config.yaml is a directory, not a file.\n" +
+        "This usually happens when Docker creates it automatically.\n" +
+        "Fix: rm -rf config.yaml && touch config.yaml",
     };
   }
 
-  const raw = readFileSync(path, 'utf8');
-  return { exists: true, isDirectory: false, isEmpty: raw.trim() === '', path, error: null };
+  const raw = readFileSync(path, "utf8");
+  return {
+    exists: true,
+    isDirectory: false,
+    isEmpty: raw.trim() === "",
+    path,
+    error: null,
+  };
 }
 
 /**
@@ -93,7 +105,7 @@ export function loadConfigYaml(): Record<string, unknown> {
   if (status.error) fatalExit(status.error);
   if (!status.exists || status.isEmpty) return {};
 
-  const doc = parseDocument(readFileSync(status.path, 'utf8'));
+  const doc = parseDocument(readFileSync(status.path, "utf8"));
   if (doc.errors.length > 0) {
     fatalExit(`Invalid YAML in config.yaml: ${doc.errors[0].message}`);
   }
@@ -115,7 +127,7 @@ export function updateConfigYaml(updater: (doc: Document) => void): void {
   if (!status.exists || status.isEmpty) {
     doc = new Document({});
   } else {
-    doc = parseDocument(readFileSync(status.path, 'utf8'));
+    doc = parseDocument(readFileSync(status.path, "utf8"));
     if (doc.errors.length > 0) {
       fatalExit(`Invalid YAML in config.yaml: ${doc.errors[0].message}`);
     }
@@ -126,4 +138,3 @@ export function updateConfigYaml(updater: (doc: Document) => void): void {
   // which breaks sed-based patching and human edits.
   writeFileSync(status.path, doc.toString({ lineWidth: 0 }));
 }
-

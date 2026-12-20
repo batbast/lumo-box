@@ -5,8 +5,10 @@
  * `tsx watch` / hand-started process does not.
  */
 
-import { existsSync } from 'fs';
+import { existsSync } from "fs";
 
 export function isContainerEnv(): boolean {
-  return existsSync('/.dockerenv') || Boolean(process.env.KUBERNETES_SERVICE_HOST);
+  return (
+    existsSync("/.dockerenv") || Boolean(process.env.KUBERNETES_SERVICE_HOST)
+  );
 }

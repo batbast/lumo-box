@@ -873,7 +873,8 @@ export class LumoClient {
       enableReasoning = this.defaultOptions?.enableReasoning ?? false,
       onReasoning = this.defaultOptions?.onReasoning,
       maxImagesPerRequest = this.defaultOptions?.maxImagesPerRequest,
-      enableDescribeImageTool = this.defaultOptions?.enableDescribeImageTool ?? false,
+      enableDescribeImageTool = this.defaultOptions?.enableDescribeImageTool ??
+        false,
       coachAnnounceWithoutTool = this.defaultOptions
         ?.coachAnnounceWithoutTool ?? false,
       clientTools = this.defaultOptions?.clientTools,

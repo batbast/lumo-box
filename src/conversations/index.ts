@@ -133,7 +133,9 @@ export async function initializeConversationStore(
   // write-only local archive — nothing reads it back (the webapp renders
   // from Proton). Skip IDB, Redux and the sagas entirely.
   if (!conversationsConfig.enableSync) {
-    logger.info("Sync disabled — using fallback store, store machinery not started");
+    logger.info(
+      "Sync disabled — using fallback store, store machinery not started",
+    );
     activeStore = getFallbackStore();
     return { isPrimary: false };
   }

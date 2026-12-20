@@ -8,8 +8,8 @@
  * be silently swallowed.
  */
 
-import type { ToolName } from '../../lumo-client/types.js';
-import { getToolName } from './prefix.js';
+import type { ToolName } from "../../lumo-client/types.js";
+import { getToolName } from "./prefix.js";
 
 /**
  * `ToolName` (upstream, packages/lumo/src/types-api.ts) is a type - erased at
@@ -35,7 +35,9 @@ const ALL_TOOL_NAMES_BY_KEY: Record<ToolName, true> = {
 };
 
 /** All native tool names reserved by Proton's backend, regardless of which ones lumo-tamer currently advertises. */
-export const RESERVED_TOOL_NAMES: readonly ToolName[] = Object.keys(ALL_TOOL_NAMES_BY_KEY) as ToolName[];
+export const RESERVED_TOOL_NAMES: readonly ToolName[] = Object.keys(
+  ALL_TOOL_NAMES_BY_KEY,
+) as ToolName[];
 
 const RESERVED_SET = new Set<string>(RESERVED_TOOL_NAMES);
 
@@ -45,7 +47,10 @@ const RESERVED_SET = new Set<string>(RESERVED_TOOL_NAMES);
  * concatenation (`${prefix}${name}`) - collides with a reserved native tool
  * name. Returns the colliding wire name, or undefined if there's no collision.
  */
-export function findReservedToolNameCollision(tools: unknown[] | undefined, prefix: string): string | undefined {
+export function findReservedToolNameCollision(
+  tools: unknown[] | undefined,
+  prefix: string,
+): string | undefined {
   if (!tools) return undefined;
   for (const tool of tools) {
     const name = getToolName(tool);

@@ -37,7 +37,10 @@ import { LumoApi } from "@lumo/remote/api.js";
 import { SpaceType, type Space } from "@lumo/types.js";
 
 import { ConversationStore } from "./store.js";
-import { pullSpacesRequest, locallyDeleteSpaceFromRemoteRequest } from "@lumo/redux/slices/core/spaces.js";
+import {
+  pullSpacesRequest,
+  locallyDeleteSpaceFromRemoteRequest,
+} from "@lumo/redux/slices/core/spaces.js";
 import { registerSpaceReconcile } from "./space-reconcile.js";
 
 /** Periodic space pull: repairs spaces deleted remotely while the
@@ -202,7 +205,10 @@ export async function initializeStore(
       store.dispatch(pullSpacesRequest());
       return;
     }
-    logger.info({ remoteSpaceId, localId }, "2501: deleting stale space locally");
+    logger.info(
+      { remoteSpaceId, localId },
+      "2501: deleting stale space locally",
+    );
     store.dispatch(locallyDeleteSpaceFromRemoteRequest(localId));
   });
 

@@ -36,23 +36,24 @@ export interface AssistantMessageWithToolCalls {
 
 // Content parts (multimodal messages). Image parts are decoded in src/api/images.ts.
 export interface TextContentPart {
-  type: 'text' | 'input_text';
+  type: "text" | "input_text";
   text: string;
 }
 
 export interface ImageUrlContentPart {
-  type: 'image_url';
-  image_url: { url: string; detail?: 'auto' | 'low' | 'high' } | string;
+  type: "image_url";
+  image_url: { url: string; detail?: "auto" | "low" | "high" } | string;
 }
 
 export interface InputImageContentPart {
-  type: 'input_image';
+  type: "input_image";
   image_url?: string | { url: string };
   file_id?: string;
-  detail?: 'auto' | 'low' | 'high';
+  detail?: "auto" | "low" | "high";
 }
 
-export type ContentPart = TextContentPart | ImageUrlContentPart | InputImageContentPart;
+export type ContentPart =
+  TextContentPart | ImageUrlContentPart | InputImageContentPart;
 
 // Standard message with role and content
 export interface StandardChatMessage {
@@ -93,17 +94,13 @@ export interface OpenAIChatRequest {
   max_completion_tokens?: number;
   // Thinking mode: 'none' disables; 'low'/'medium'/'high' enable reasoning.
   reasoning_effort?:
-    | "none"
-    | "minimal"
-    | "low"
-    | "medium"
-    | "high"
-    | "xhigh"
-    | "default"
-    | null;
+    "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "default" | null;
   // Responses-API style reasoning object, also accepted on chat/completions
   // by current clients (OpenAI documents it on both endpoints).
-  reasoning?: { effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'default' };
+  reasoning?: {
+    effort?:
+      "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "default";
+  };
   tools?: OpenAITool[];
   tool_choice?:
     | "none"
@@ -275,12 +272,12 @@ export interface FunctionCallOutputItem {
 }
 
 export interface ReasoningOutputItem {
-  type: 'reasoning';
+  type: "reasoning";
   id: string;
-  status: 'completed' | 'in_progress';
+  status: "completed" | "in_progress";
   summary: string[];
   content: Array<{
-    type: 'reasoning_text';
+    type: "reasoning_text";
     text: string;
   }>;
 }

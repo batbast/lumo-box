@@ -5,10 +5,7 @@ import { handleRequest } from "./request-handlers.js";
 import { convertOpenAIResponseMessages } from "../../message-converter.js";
 import { flattenAndTrackClientTools } from "../../tools/call-id.js";
 import { validateReservedToolNames } from "../shared.js";
-import {
-  ImageInputError,
-  resolveRemoteImageUrls,
-} from "../../images.js";
+import { ImageInputError, resolveRemoteImageUrls } from "../../images.js";
 import {
   sendInvalidRequest,
   respondToRouteError,
@@ -121,7 +118,12 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
       // before any side effects (image downloads, persistence).
       const reservedToolNameError = validateReservedToolNames(request.tools);
       if (reservedToolNameError) {
-        return sendInvalidRequest(res, reservedToolNameError, "tools", "reserved_tool_name");
+        return sendInvalidRequest(
+          res,
+          reservedToolNameError,
+          "tools",
+          "reserved_tool_name",
+        );
       }
 
       // Handles normal messages, function_call, and function_call_output items
@@ -135,7 +137,12 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
         );
       } catch (error) {
         if (error instanceof ImageInputError) {
-          return sendInvalidRequest(res, error.message, error.param ?? "input", error.code);
+          return sendInvalidRequest(
+            res,
+            error.message,
+            error.param ?? "input",
+            error.code,
+          );
         }
         throw error;
       }
@@ -148,7 +155,10 @@ export function createResponsesRouter(deps: EndpointDependencies): Router {
         firstUserTurn?.content,
         conversationId,
       );
-      if (!conversationId && isAgentInternalTitleRequest(firstUserTurn?.content)) {
+      if (
+        !conversationId &&
+        isAgentInternalTitleRequest(firstUserTurn?.content)
+      ) {
         logger.debug(
           "Agent-internal title request detected — running stateless",
         );

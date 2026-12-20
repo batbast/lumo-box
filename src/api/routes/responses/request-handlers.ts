@@ -248,7 +248,12 @@ export async function handleRequest(
   const commandResult = await tryExecuteCommand(turns, ctx.commandContext);
   if (commandResult) {
     accumulatedText = commandResult.response;
-    emitter?.emitOutputTextDelta(itemId, messageOutputIndex, 0, accumulatedText);
+    emitter?.emitOutputTextDelta(
+      itemId,
+      messageOutputIndex,
+      0,
+      accumulatedText,
+    );
   } else {
     // Normal flow: call Lumo
     let nextOutputIndex = reasoningItemId ? 2 : 1;
@@ -260,12 +265,7 @@ export async function handleRequest(
           // JSON mode: Lumo's reply is cleaned as a whole (fences and prose
           // around the JSON removed), so partial deltas would leak the fence.
           if (!jsonMode) {
-            emitter?.emitOutputTextDelta(
-              itemId,
-              messageOutputIndex,
-              0,
-              text,
-            );
+            emitter?.emitOutputTextDelta(itemId, messageOutputIndex, 0, text);
           }
         },
         emitToolCall(callId, tc) {
@@ -462,7 +462,12 @@ export async function handleRequest(
           reasoningOutputIndex,
         );
       }
-      emitter.emitOutputTextDone(itemId, messageOutputIndex, 0, accumulatedText);
+      emitter.emitOutputTextDone(
+        itemId,
+        messageOutputIndex,
+        0,
+        accumulatedText,
+      );
       emitter.emitContentPartDone(
         itemId,
         messageOutputIndex,

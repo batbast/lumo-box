@@ -6,8 +6,8 @@
  * Entries leave this module already redacted; keep it that way.
  */
 
-import type pino from 'pino';
-import { redactValue, redactString } from './log-redact.js';
+import type pino from "pino";
+import { redactValue, redactString } from "./log-redact.js";
 
 export interface LogEntry {
   seq: number;
@@ -17,7 +17,7 @@ export interface LogEntry {
   fields?: Record<string, unknown>;
 }
 
-const LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const;
+const LEVELS = ["trace", "debug", "info", "warn", "error", "fatal"] as const;
 export type LogLevel = (typeof LEVELS)[number];
 export const LOG_LEVELS = LEVELS;
 
@@ -36,16 +36,16 @@ export function recentEntries(max = 250): LogEntry[] {
 }
 
 function toEntry(level: string, args: unknown[]): LogEntry {
-  let msg = '';
+  let msg = "";
   const fields: Record<string, unknown> = {};
   for (const arg of args) {
-    if (typeof arg === 'string') {
-      msg += (msg ? ' ' : '') + arg;
+    if (typeof arg === "string") {
+      msg += (msg ? " " : "") + arg;
     } else if (arg instanceof Error) {
       fields.error = { name: arg.name, message: redactString(arg.message) };
     } else {
       const value = redactValue(arg);
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
+      if (value && typeof value === "object" && !Array.isArray(value)) {
         Object.assign(fields, value);
       } else if (value !== undefined) {
         fields.value = value;
@@ -77,8 +77,15 @@ function push(entry: LogEntry): void {
 
 // Level number → name per pino's default levels.
 export function levelNumToName(num: number): string {
-  const names: Record<number, string> = { 10: 'trace', 20: 'debug', 30: 'info', 40: 'warn', 50: 'error', 60: 'fatal' };
-  return names[num] ?? 'info';
+  const names: Record<number, string> = {
+    10: "trace",
+    20: "debug",
+    30: "info",
+    40: "warn",
+    50: "error",
+    60: "fatal",
+  };
+  return names[num] ?? "info";
 }
 
 /** Push one redacted entry into the ring buffer / to subscribers. */

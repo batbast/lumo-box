@@ -93,7 +93,7 @@ export class FallbackStore {
       view = created;
       this.projectViews.set(projectName, view);
     }
-    return view!
+    return view!;
   }
 
   /**
@@ -160,7 +160,12 @@ export class FallbackStore {
       // JSON as content (same mapping as the primary store / sync codec).
       const persistRole = persistableRole(msg.role);
       // Use provided ID (for tool messages) or compute hash (for regular messages)
-      const semanticId = semanticIdFor(persistRole, msg.content, msg.id, msg.images);
+      const semanticId = semanticIdFor(
+        persistRole,
+        msg.content,
+        msg.id,
+        msg.images,
+      );
 
       const message: Message = {
         id: randomUUID(),

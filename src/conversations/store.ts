@@ -280,7 +280,12 @@ export class ConversationStore {
     for (const msg of newMessages) {
       const messageId = randomUUID();
       const persistRole = persistableRole(msg.role);
-      const semanticId = semanticIdFor(persistRole, msg.content, msg.id, msg.images);
+      const semanticId = semanticIdFor(
+        persistRole,
+        msg.content,
+        msg.id,
+        msg.images,
+      );
 
       // Store semanticId in map for later retrieval
       this.semanticIdMap.set(messageId, semanticId);

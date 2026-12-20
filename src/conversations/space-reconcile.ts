@@ -20,7 +20,7 @@ type ReconcileFn = (remoteSpaceId: string) => void;
 
 let reconcileFn: ReconcileFn | undefined;
 let lastTrigger = 0;
-let lastKey = '';
+let lastKey = "";
 /** Debounce: one reconcile per failing space per 5s; a 2501 burst
  * (push retry storm) collapses into a single cleanup dispatch. */
 const DEBOUNCE_MS = 5000;
@@ -29,7 +29,10 @@ export function registerSpaceReconcile(fn: ReconcileFn | undefined): void {
   reconcileFn = fn;
 }
 
-export function triggerSpaceReconcile(remoteSpaceId: string, reason: string): void {
+export function triggerSpaceReconcile(
+  remoteSpaceId: string,
+  reason: string,
+): void {
   if (!reconcileFn) return;
   const key = remoteSpaceId;
   const now = Date.now();

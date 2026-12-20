@@ -66,10 +66,7 @@ const estimateTurnTokens = (turns: Turn[]): number =>
  * never stubbed (webapp: the verbatim recent tail). Stubbed-by-earlier-request
  * turns always stay stubbed regardless of the window (monotone).
  */
-export function compactTurns(
-  turns: Turn[],
-  budget?: RequestBudget,
-): Turn[] {
+export function compactTurns(turns: Turn[], budget?: RequestBudget): Turn[] {
   const config = getCompactionConfig();
   if (!config.enabled) {
     return turns;

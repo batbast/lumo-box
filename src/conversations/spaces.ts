@@ -18,7 +18,10 @@ import type { LumoStore } from "@lumo/redux/store.js";
 import { SpaceType, type Space } from "@lumo/types.js";
 
 /** Find existing space by projectName or create a new one. */
-export function findOrCreateSpace(store: LumoStore, projectName: string): SpaceId {
+export function findOrCreateSpace(
+  store: LumoStore,
+  projectName: string,
+): SpaceId {
   const state = store.getState();
   const spaces = Object.values(state.spaces);
 

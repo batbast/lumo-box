@@ -209,10 +209,12 @@ export type ConfigClientType = z.infer<typeof clientTypeSchema>;
 // would accept "0", "-1mb" or "5mbb" (parsed as 5 bytes).
 const BYTE_SIZE_RE = /^\d+(\.\d+)?\s*(b|kb|mb|gb|tb)?$/i;
 const byteSizeSchema = z.union([
-  z.string().refine(
-    (val) => BYTE_SIZE_RE.test(val.trim()) && (bytes.parse(val) ?? 0) > 0,
-    'Invalid size format (e.g., "360kb", "1mb"); must be positive',
-  ),
+  z
+    .string()
+    .refine(
+      (val) => BYTE_SIZE_RE.test(val.trim()) && (bytes.parse(val) ?? 0) > 0,
+      'Invalid size format (e.g., "360kb", "1mb"); must be positive',
+    ),
   z.number().positive(),
 ]);
 

@@ -130,7 +130,10 @@ export class V2StreamProcessor {
       objectType !== "chat.tool_result" &&
       objectType !== "lumo.image_data"
     ) {
-      logger.debug({ object: objectType }, "[lumo] unknown stream event; dropped");
+      logger.debug(
+        { object: objectType },
+        "[lumo] unknown stream event; dropped",
+      );
     }
 
     if (objectType === "chat.tool_call") {
@@ -225,8 +228,14 @@ export class V2StreamProcessor {
       return;
     }
     const topTarget = typeof obj.target === "string" ? obj.target : undefined;
-    if (topTarget && !["message", "reasoning", "tool_call"].includes(topTarget)) {
-      logger.debug({ target: topTarget }, "[lumo] unknown delta target; treated as message");
+    if (
+      topTarget &&
+      !["message", "reasoning", "tool_call"].includes(topTarget)
+    ) {
+      logger.debug(
+        { target: topTarget },
+        "[lumo] unknown delta target; treated as message",
+      );
     }
     this.processDelta(choice.delta, topTarget, out);
   }

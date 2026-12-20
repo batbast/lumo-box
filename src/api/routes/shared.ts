@@ -42,14 +42,18 @@ export { tryExecuteCommand, type CommandResult } from "../../app/commands.js";
  * Shared by both /v1/chat/completions and /v1/responses; call this before any
  * side effects (image downloads, persistence).
  */
-export function validateReservedToolNames(tools: unknown[] | undefined): string | undefined {
+export function validateReservedToolNames(
+  tools: unknown[] | undefined,
+): string | undefined {
   const { enabled, prefix } = getCustomToolsConfig();
   if (!enabled) return undefined;
 
   const collision = findReservedToolNameCollision(tools, prefix);
   if (!collision) return undefined;
 
-  const suggestion = prefix ? "" : " Set a non-empty customTools.prefix to avoid this.";
+  const suggestion = prefix
+    ? ""
+    : " Set a non-empty customTools.prefix to avoid this.";
   return `Tool name '${collision}' is reserved for a native Lumo tool and cannot be used for a custom tool.${suggestion}`;
 }
 
@@ -238,7 +242,8 @@ export function persistTitle(
  * The message data (including JSON-serialized tool call) comes from ChatResult.message.
  */
 export function persistAssistantTurn(
-  storeOrDeps: ConversationStore | FallbackStore | EndpointDependencies | undefined,
+  storeOrDeps:
+    ConversationStore | FallbackStore | EndpointDependencies | undefined,
   conversationId: ConversationId | undefined,
   message: AssistantMessageData,
   customToolCalls?: Array<{ name: string; arguments: string; call_id: string }>,

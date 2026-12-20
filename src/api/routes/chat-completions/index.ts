@@ -112,7 +112,8 @@ export function createChatCompletionsRouter(
                 hasImages: contentHasImages(m.content),
                 preview: getLogConfig().messageContent
                   ? content.slice(0, 120).replace(/\n/g, "\\n")
-                  : "hidden",              };
+                  : "hidden",
+              };
             })
           : [];
         logger.debug(
@@ -144,7 +145,12 @@ export function createChatCompletionsRouter(
       // before any side effects (image downloads, persistence).
       const reservedToolNameError = validateReservedToolNames(request.tools);
       if (reservedToolNameError) {
-        return sendInvalidRequest(res, reservedToolNameError, "tools", "reserved_tool_name");
+        return sendInvalidRequest(
+          res,
+          reservedToolNameError,
+          "tools",
+          "reserved_tool_name",
+        );
       }
 
       // Get the last user message
@@ -183,7 +189,12 @@ export function createChatCompletionsRouter(
         turns = await convertOpenAIChatMessages(request.messages);
       } catch (error) {
         if (error instanceof ImageInputError) {
-          return sendInvalidRequest(res, error.message, error.param ?? "messages", error.code);
+          return sendInvalidRequest(
+            res,
+            error.message,
+            error.param ?? "messages",
+            error.code,
+          );
         }
         throw error;
       }
@@ -195,7 +206,10 @@ export function createChatCompletionsRouter(
         req,
         firstUserTurn?.content,
       );
-      if (!conversationId && isAgentInternalTitleRequest(firstUserTurn?.content)) {
+      if (
+        !conversationId &&
+        isAgentInternalTitleRequest(firstUserTurn?.content)
+      ) {
         logger.debug(
           "Agent-internal title request detected — running stateless",
         );
@@ -279,9 +293,12 @@ async function handleChatRequest(
     tier,
     enableReasoning,
     surfaceThinking,
-  // Chat clients send either reasoning_effort (string) or reasoning.effort
-  // (object); honour both so the thinking preference is not silently lost.
-  } = resolveRequestTier(request.model, request.reasoning_effort ?? request.reasoning?.effort);
+    // Chat clients send either reasoning_effort (string) or reasoning.effort
+    // (object); honour both so the thinking preference is not silently lost.
+  } = resolveRequestTier(
+    request.model,
+    request.reasoning_effort ?? request.reasoning?.effort,
+  );
   const ctx = buildRequestContext(deps, conversationId, effectiveTools);
   let jsonMode = false;
   try {
