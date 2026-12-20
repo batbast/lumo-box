@@ -4,7 +4,7 @@
 
 import { spawn } from "child_process";
 import { existsSync } from "fs";
-import { authConfig } from "../app/config.js";
+import { getAuthConfig } from "../app/config.js";
 import type { SRPAuthResult } from "./types.js";
 
 export class ProtonAuthError extends Error {
@@ -105,8 +105,8 @@ export async function runProtonAuth(
     if (Array.isArray(extraArgs)) {
       args.push(...extraArgs);
     } else {
-      args.push("--app-version", appVersion ?? authConfig.login.appVersion);
-      args.push("--user-agent", authConfig.login.userAgent);
+      args.push("--app-version", appVersion ?? getAuthConfig().login.appVersion);
+      args.push("--user-agent", getAuthConfig().login.userAgent);
     }
 
     const interactive = !credentials;

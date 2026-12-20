@@ -13,7 +13,7 @@
 
 import { randomBytes } from "crypto";
 import qrcodeTerminal from "qrcode-terminal";
-import { authConfig, getConversationsConfig } from "../../app/config.js";
+import { getAuthConfig, getConversationsConfig } from "../../app/config.js";
 import { resolveProjectPath } from "../../app/paths.js";
 import { logger } from "../../app/logger.js";
 import { print } from "../../app/terminal.js";
@@ -48,7 +48,7 @@ async function pollForFork(
   selector: string,
 ): Promise<Awaited<ReturnType<typeof pullFork>>> {
   const { pollIntervalSeconds, maxPollAttempts, maxConsecutiveFailures } =
-    authConfig.sessionFork;
+    getAuthConfig().sessionFork;
 
   let consecutiveFailures = 0;
 
@@ -79,7 +79,7 @@ async function pollForFork(
   }
 
   throw new Error(
-    `Sign-in timed out after ${authConfig.sessionFork.pollIntervalSeconds * authConfig.sessionFork.maxPollAttempts} seconds`,
+    `Sign-in timed out after ${getAuthConfig().sessionFork.pollIntervalSeconds * getAuthConfig().sessionFork.maxPollAttempts} seconds`,
   );
 }
 
@@ -89,7 +89,7 @@ function printLoginPrompt(loginUrl: string, qrPayload: string): void {
   );
   print(loginUrl);
 
-  if (authConfig.sessionFork.showQrCode) {
+  if (getAuthConfig().sessionFork.showQrCode) {
     print(
       '\nOr, scan this QR code from WITHIN Proton Mail on your phone: "Settings" > "Sign in on another device".\nDo NOT scan it with a regular camera/QR app.\n',
     );
@@ -101,7 +101,7 @@ function printLoginPrompt(loginUrl: string, qrPayload: string): void {
 
 export async function runSessionForkAuthentication(): Promise<SessionForkAuthResult> {
   const warnings: string[] = [];
-  const { childClientID } = authConfig.sessionFork;
+  const { childClientID } = getAuthConfig().sessionFork;
 
   const { selector, userCode } = await reserveFork();
   const key = randomBytes(32);
@@ -156,10 +156,10 @@ export async function runSessionForkAuthentication(): Promise<SessionForkAuthRes
     masterKeys,
   };
 
-  const vaultPath = resolveProjectPath(authConfig.vault.path);
+  const vaultPath = resolveProjectPath(getAuthConfig().vault.path);
   const keyConfig: VaultKeyConfig = {
-    keychain: authConfig.vault.keychain,
-    keyFilePath: authConfig.vault.keyFilePath,
+    keychain: getAuthConfig().vault.keychain,
+    keyFilePath: getAuthConfig().vault.keyFilePath,
   };
   await writeVault(vaultPath, tokens, keyConfig);
   logger.info({ vaultPath }, "Tokens saved to encrypted vault");

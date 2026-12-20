@@ -727,6 +727,7 @@ export function reloadConfig(): void {
     throw new Error("Config not initialized. Call initConfig() first.");
   userConfigCache = null;
   usingConfigDefaults = false;
+  mockConfigCache = null;
   config = loadMergedConfig(configMode);
 }
 
@@ -845,11 +846,14 @@ export function getInstructionsConfig() {
 }
 
 // ============================================
-// Legacy/Eager Configs
+// Lazy auth/mock configs
 // ============================================
 
-// Legacy export (for scripts before initConfig, e.g. auth)
-export const authConfig = ((): z.infer<typeof authConfigSchema> => {
+// Lazy getters: resolved on first access, AFTER box.ts applied --home and
+// initConfig(). Eager module-load evaluation cached the user yaml (and
+// usingConfigDefaults) against the wrong data dir before --home existed.
+
+export function getAuthConfig(): z.infer<typeof authConfigSchema> {
   try {
     const userConfig = loadUserYaml();
     const merged = merge({}, configDefaults.auth, userConfig.auth);
@@ -858,21 +862,25 @@ export const authConfig = ((): z.infer<typeof authConfigSchema> => {
     catchZodErrors(error, "auth");
     throw error;
   }
-})();
+}
 
-// Mock config (eagerly loaded, needed before initConfig to decide auth vs mock)
+// Mock config (read on first access; decides auth vs mock in Application.create)
 const mockConfigSchema = z.object({
   enabled: z.boolean(),
   scenario: z.enum(ENUMS.MOCK_SCENARIOS),
 });
 
-export const mockConfig = ((): z.infer<typeof mockConfigSchema> => {
+let mockConfigCache: z.infer<typeof mockConfigSchema> | null = null;
+
+export function getMockConfig(): z.infer<typeof mockConfigSchema> {
+  if (mockConfigCache) return mockConfigCache;
   const userConfig = loadUserYaml();
   const defaults = (configDefaults as any).test?.mock ?? {};
   const user = (userConfig as any).test?.mock ?? {};
   const merged = merge({}, defaults, user);
-  return mockConfigSchema.parse(merged);
-})();
+  mockConfigCache = mockConfigSchema.parse(merged);
+  return mockConfigCache;
+}
 
 // ============================================
 // Types (only export those used externally)

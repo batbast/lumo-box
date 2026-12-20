@@ -7,7 +7,7 @@
  * Used by CLI (tamer auth) for the login-captcha authentication method.
  */
 
-import { authConfig } from "../../app/config.js";
+import { getAuthConfig } from "../../app/config.js";
 import { resolveProjectPath } from "../../app/paths.js";
 import { runSrpAuthentication } from "../srp-login.js";
 
@@ -19,17 +19,17 @@ import { runSrpAuthentication } from "../srp-login.js";
  * from existing vault if present.
  */
 export async function runLoginCaptchaAuthentication(): Promise<void> {
-  const binaryPath = resolveProjectPath(authConfig.loginCaptcha.binaryPath);
+  const binaryPath = resolveProjectPath(getAuthConfig().loginCaptcha.binaryPath);
 
   // Reuses the same SRP headers as the `login` method; only the binary and
   // CAPTCHA handling differ.
   const args = [
     "--app-version",
-    authConfig.login.appVersion,
+    getAuthConfig().login.appVersion,
     "--user-agent",
-    authConfig.login.userAgent,
-    `--captcha-auto-open=${authConfig.loginCaptcha.captchaAutoOpen}`,
-    ...authConfig.loginCaptcha.extraArgs,
+    getAuthConfig().login.userAgent,
+    `--captcha-auto-open=${getAuthConfig().loginCaptcha.captchaAutoOpen}`,
+    ...getAuthConfig().loginCaptcha.extraArgs,
   ];
 
   await runSrpAuthentication(

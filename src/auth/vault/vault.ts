@@ -22,7 +22,7 @@ import {
 import { createCipheriv, createDecipheriv, randomBytes } from "crypto";
 import { dirname } from "path";
 import { logger } from "../../app/logger.js";
-import { authConfig } from "../../app/config.js";
+import { getAuthConfig } from "../../app/config.js";
 import { resolveDataPath } from "../../app/paths.js";
 import {
   getVaultKey,
@@ -50,7 +50,7 @@ export function configuredVault(): {
   keyConfig: VaultKeyConfig;
 } {
   return {
-    vaultPath: resolveDataPath(authConfig.vault.path),
+    vaultPath: resolveDataPath(getAuthConfig().vault.path),
     keyConfig: defaultKeyConfig(),
   };
 }

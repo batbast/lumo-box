@@ -13,7 +13,7 @@ import { resolve as pathResolve, dirname, join as pathJoin } from "path";
 import { existsSync, readdirSync } from "fs";
 import { readFile } from "fs/promises";
 import {
-  authConfig,
+  getAuthConfig,
   getConnectorsConfig,
   getWebappConfig,
 } from "../../app/config.js";
@@ -581,7 +581,7 @@ export function createLumoBridgeRouter(options: BridgeOptions = {}): Router {
     is_account_signed_in: () =>
       options.isAuthenticated
         ? options.isAuthenticated()
-        : existsSync(resolveDataPath(authConfig.vault.path)),
+        : existsSync(resolveDataPath(getAuthConfig().vault.path)),
     take_pending_settings_tab: () => {
       const tab = pendingSettingsTab;
       pendingSettingsTab = null;

@@ -39,7 +39,7 @@ export interface ProviderConfig {
 }
 
 /**
- * Get provider config from authConfig.
+ * Get provider config from getAuthConfig().
  */
 export function getProviderConfig(): ProviderConfig {
   return configuredVault();

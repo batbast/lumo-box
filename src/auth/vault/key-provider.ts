@@ -19,7 +19,7 @@ import {
 import { dirname } from "path";
 import { randomBytes } from "crypto";
 import { logger } from "../../app/logger.js";
-import { authConfig } from "../../app/config.js";
+import { getAuthConfig } from "../../app/config.js";
 
 // Lazy-load keytar to handle environments where native deps aren't available
 let keytar: typeof import("keytar") | null = null;
@@ -47,8 +47,8 @@ export interface VaultKeyConfig {
 
 function getDefaultKeyConfig(): VaultKeyConfig {
   return {
-    keychain: authConfig.vault.keychain,
-    keyFilePath: authConfig.vault.keyFilePath,
+    keychain: getAuthConfig().vault.keychain,
+    keyFilePath: getAuthConfig().vault.keyFilePath,
   };
 }
 

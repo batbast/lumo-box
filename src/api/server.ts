@@ -16,7 +16,7 @@ import {
   getServerConfig,
   getMetricsConfig,
   getWebappConfig,
-  authConfig,
+  getAuthConfig,
   reloadConfig,
   parseServerUserConfig,
 } from "../app/config.js";
@@ -307,7 +307,7 @@ export class APIServer {
   }
 
   private buildDependencies(): EndpointDependencies {
-    const vaultPath = resolveDataPath(authConfig.vault.path);
+    const vaultPath = resolveDataPath(getAuthConfig().vault.path);
 
     return {
       queue: this.queue,

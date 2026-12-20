@@ -8,7 +8,7 @@ import {
   type AuthProviderStatus,
   AuthProvider,
 } from "./index.js";
-import { authConfig, getConversationsConfig } from "../app/config.js";
+import { getAuthConfig, getConversationsConfig } from "../app/config.js";
 
 export function printStatus(status: AuthProviderStatus): void {
   const statusIcon = status.valid ? "\x1b[32m✓\x1b[0m" : "\x1b[31m✗\x1b[0m";
@@ -27,7 +27,7 @@ export function printStatus(status: AuthProviderStatus): void {
     print(`    ${key}: ${displayValue}`);
   }
 
-  const autoRefresh = authConfig.autoRefresh;
+  const autoRefresh = getAuthConfig().autoRefresh;
   const autoRefreshDisplay = autoRefresh.enabled
     ? `\x1b[32myes\x1b[0m (every ${autoRefresh.intervalHours}h)`
     : "\x1b[33mno\x1b[0m";
@@ -89,7 +89,7 @@ export function printSummary(
 export async function runStatus(): Promise<void> {
   print("=== lumo-box auth status ===");
 
-  const method = authConfig.method;
+  const method = getAuthConfig().method;
   print(`\nConfigured method: ${method}`);
 
   try {

@@ -4,7 +4,7 @@ import { Application } from '../../src/app/index.js';
 
 vi.mock('../../src/app/config.js', async (importOriginal) => ({
   ...await importOriginal(),
-  mockConfig: { enabled: true, scenario: 'success' },
+  getMockConfig: () => ({ enabled: true, scenario: 'success' }),
   getConversationsConfig: () => ({
     useFallbackStore: true,
     deriveIdFromUser: false,

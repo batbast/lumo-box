@@ -5,7 +5,7 @@
 
 import { logger } from "../app/logger.js";
 import { resolveProjectPath } from "../app/paths.js";
-import { authConfig } from "../app/config.js";
+import { getAuthConfig } from "../app/config.js";
 import { runProtonAuth } from "./proton-auth-cli.js";
 import { readVault, writeVault, type VaultKeyConfig } from "./vault/index.js";
 import type { AuthMethod, StoredTokens } from "./types.js";
@@ -22,10 +22,10 @@ export async function runSrpAuthentication(
 ): Promise<void> {
   const result = await runProtonAuth(binaryPath, args, undefined, buildHint);
 
-  const vaultPath = resolveProjectPath(authConfig.vault.path);
+  const vaultPath = resolveProjectPath(getAuthConfig().vault.path);
   const keyConfig: VaultKeyConfig = {
-    keychain: authConfig.vault.keychain,
-    keyFilePath: authConfig.vault.keyFilePath,
+    keychain: getAuthConfig().vault.keychain,
+    keyFilePath: getAuthConfig().vault.keyFilePath,
   };
 
   // Try to load existing vault to preserve sync data

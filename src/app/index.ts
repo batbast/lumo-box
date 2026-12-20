@@ -6,7 +6,7 @@
  */
 
 import { existsSync } from "fs";
-import { getConversationsConfig, authConfig, mockConfig } from "./config.js";
+import { getConversationsConfig, getAuthConfig, getMockConfig } from "./config.js";
 import { logger } from "./logger.js";
 import { resolveDataPath } from "./paths.js";
 import { LumoClient } from "../lumo-client/index.js";
@@ -58,7 +58,7 @@ export class Application {
     options: { allowMissingVault?: boolean } = {},
   ): Promise<Application> {
     const app = new Application();
-    if (mockConfig.enabled) {
+    if (getMockConfig().enabled) {
       await app.initializeMock();
       return app;
     }
@@ -83,7 +83,7 @@ export class Application {
         );
       if (refreshDead) {
         try {
-          await deleteTokenCache(resolveDataPath(authConfig.vault.path));
+          await deleteTokenCache(resolveDataPath(getAuthConfig().vault.path));
         } catch {
           /* still wait for /auth */
         }
@@ -100,7 +100,7 @@ export class Application {
   }
 
   private vaultExists(): boolean {
-    return existsSync(resolveDataPath(authConfig.vault.path));
+    return existsSync(resolveDataPath(getAuthConfig().vault.path));
   }
 
   private initializeUnauthenticated(reason: string): void {
@@ -127,7 +127,7 @@ export class Application {
   }
 
   isAuthenticated(): boolean {
-    if (mockConfig.enabled && this.lumoClient) return true;
+    if (getMockConfig().enabled && this.lumoClient) return true;
     return !!this.authManager && !!this.lumoClient;
   }
 
@@ -177,14 +177,14 @@ export class Application {
       setConversationStore(getFallbackStore());
     }
 
-    this.protonApi = createMockProtonApi(mockConfig.scenario);
+    this.protonApi = createMockProtonApi(getMockConfig().scenario);
     this.lumoClient = new LumoClient(this.protonApi, {
       enableEncryption: false,
     });
 
     logger.info(
       {
-        scenario: mockConfig.scenario,
+        scenario: getMockConfig().scenario,
         useFallbackStore: conversationsConfig.useFallbackStore,
       },
       "Mock mode active - auth and sync bypassed",
@@ -198,8 +198,8 @@ export class Application {
     this.authProvider = await createAuthProvider();
 
     // Create AuthManager with auto-refresh configuration
-    const vaultPath = resolveDataPath(authConfig.vault.path);
-    const autoRefreshConfig = authConfig.autoRefresh;
+    const vaultPath = resolveDataPath(getAuthConfig().vault.path);
+    const autoRefreshConfig = getAuthConfig().autoRefresh;
 
     this.authManager = new AuthManager({
       provider: this.authProvider,
