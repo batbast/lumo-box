@@ -1,5 +1,8 @@
 #!/bin/bash
-# Same checks as .github/workflows/ci.yml (test job). Run before push.
+# Local pre-push checks: tsc + unit + integration + e2e.
+# Rust checks (cargo test / clippy) live in .github/workflows/ci.yml only;
+# they are intentionally not run here so the gate stays fast and does not
+# require a writable cargo registry on every dev machine.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,16 +20,4 @@ echo "== e2e =="
 # so the chain covers every suite a bare `vitest run` would.
 npx vitest run tests/e2e/
 
-echo "== rust: tool core =="
-cargo test --manifest-path crates/lumo-tools-core/Cargo.toml --quiet
-
-echo "== rust: napi seam =="
-cargo test --manifest-path crates/lumo-tools-core-napi/Cargo.toml --quiet
-
-echo "== rust: clippy (only on our napi seam) =="
-# Deliberately NOT linting crates/lumo-tools-core: it is verbatim-adopted
-# Proton code (crates/lumo-tools-core/UPSTREAM.md) — clippy flags there are
-# upstream's business. Our seam crate is held to -D warnings.
-cargo clippy --manifest-path crates/lumo-tools-core-napi/Cargo.toml --quiet -- -D warnings
-
-echo "OK — same as GitHub CI tests."
+echo "OK — tsc + unit + integration + e2e."
